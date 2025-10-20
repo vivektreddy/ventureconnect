@@ -1,0 +1,27 @@
+meta {
+  name: Get Deal Card
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{URL}}/v1/deals/01996ac3-bd88-7518-95dc-0ee0332debd6
+  body: none
+  auth: inherit
+}
+
+headers {
+  x-user-id: {{User_ID}}
+  x-organization-id: {{Organization_ID}}
+}
+
+body:json {
+  {
+      "name": "Test Card 2",
+      "description": "I should now appear in the inbound stage",
+      "custom": {
+        "Test 1": "And here I am",
+        "Test 2": "100"
+      }
+  }
+}

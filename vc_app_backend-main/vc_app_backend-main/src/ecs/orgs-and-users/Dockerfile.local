@@ -1,0 +1,56 @@
+# Local development Dockerfile - uses mounted common directory instead of ECR base image
+FROM python:3.13-slim
+
+# Set environment variables
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV PORT=8000
+
+# Set work directory
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpq-dev \
+        curl \
+        git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install common dependencies first (from common/requirements.txt)
+COPY ../common/requirements.txt /app/common_requirements.txt
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r common_requirements.txt
+
+# Copy and install ECS-specific requirements
+COPY app/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Create vc package structure and copy common modules
+# In local development, these will be mounted from ../common
+RUN mkdir -p /app/vc
+
+# Copy application code
+COPY app/ /app/
+
+# Copy setup script
+COPY setup_local_dev.sh /app/setup_local_dev.sh
+RUN chmod +x /app/setup_local_dev.sh
+
+# Create non-root user
+RUN adduser --disabled-password --gecos '' appuser
+RUN chown -R appuser:appuser /app
+USER appuser
+
+# Expose port
+EXPOSE $PORT
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:$PORT/health || exit 1
+# Ensure graceful shutdown
+STOPSIGNAL SIGTERM
+
+# Run the setup script which will start the application
+CMD ["/app/setup_local_dev.sh"]  

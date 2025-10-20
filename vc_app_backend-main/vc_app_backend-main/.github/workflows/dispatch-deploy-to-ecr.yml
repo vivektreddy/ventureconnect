@@ -1,0 +1,479 @@
+name: Dispatch Building and Pushing Images to ECR
+
+# This workflow builds and pushes Docker images for Lambda functions and ECS services.
+# For Lambda functions, it uses concurrency to ensure proper sequencing with 
+# the common-lambda-base workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repositories:
+        description: "Comma or newline-separated list of repository names to push to ECR (e.g., 'common-lambda-base, deal-cards/create-deal-card, orgs-and-users')"
+        required: true
+        type: string
+      aws_account_id:
+        description: "AWS Account ID (validated against GitHub Secret)"
+        required: true
+        type: string
+      environment:
+        description: "Environment name. For test envs use a unique name (e.g., 'alice'); for stable envs use 'staging' or 'prod'/'production'"
+        required: false
+        default: ""
+        type: string
+      resource_prefix:
+        description: "Optional prefix for environment-unique ECR repos (applies in development only)"
+        required: false
+        default: ""
+        type: string
+      webhook_url:
+        description: "Optional webhook URL to notify after deployment"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  validate-inputs:
+    runs-on: ubuntu-latest
+    outputs:
+      is_dev_account: ${{ steps.check.outputs.is_dev_account }}
+    steps:
+      - name: Determine if provided account is the Development account
+        id: check
+        run: |
+          if [ "${{ inputs.aws_account_id }}" = "${{ secrets.CDK_DEVELOPMENT_ACCOUNT }}" ]; then
+            echo "is_dev_account=true" >> $GITHUB_OUTPUT
+            echo "Using Development AWS account"
+          else
+            echo "is_dev_account=false" >> $GITHUB_OUTPUT
+            echo "Using non-Development AWS account"
+          fi
+
+  prepare-matrix:
+    runs-on: ubuntu-latest
+    needs: validate-inputs
+    outputs:
+      lambda_matrix: ${{ steps.set-matrix.outputs.lambda_matrix }}
+      ecs_matrix: ${{ steps.set-matrix.outputs.ecs_matrix }}
+      lambda_count: ${{ steps.set-matrix.outputs.lambda_count }}
+      ecs_count: ${{ steps.set-matrix.outputs.ecs_count }}
+      include_common_base: ${{ steps.set-matrix.outputs.include_common_base }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Build filtered matrix
+        id: set-matrix
+        run: |
+          REPOS_RAW='${{ inputs.repositories }}'
+          echo "Requested repositories (raw):"
+          printf '%s\n' "$REPOS_RAW"
+
+          # Normalize to comma-separated values without spaces
+          REPO_CSV=$(printf '%s' "$REPOS_RAW" | tr '\n' ',' | tr -s ' ' | tr -d ' ' | sed 's/,,*/,/g' | sed 's/^,//; s/,$//')
+          echo "Normalized repositories CSV: $REPO_CSV"
+
+          # Strip resource_prefix from repo names for matching against dispatch-matrix.json
+          # This allows both "vc-connector/get" and "vc-dev-connector-feature-vc-connector/get" to match
+          RESOURCE_PREFIX='${{ inputs.resource_prefix }}'
+          if [ -n "$RESOURCE_PREFIX" ]; then
+            echo "Resource prefix: $RESOURCE_PREFIX"
+            STRIPPED_REPOS=$(printf '%s' "$REPO_CSV" | tr ',' '\n' | sed "s|^${RESOURCE_PREFIX}-||" | paste -sd ',' -)
+            echo "Stripped repo names for matching: $STRIPPED_REPOS"
+          else
+            echo "No resource prefix provided, using original repo names"
+            STRIPPED_REPOS="$REPO_CSV"
+          fi
+
+          # Load dispatch matrix and filter by stripped repo names
+          FILTERED=$(jq -c --arg csv "$STRIPPED_REPOS" '
+            ($csv | split(",") | map(select(length>0))) as $repos
+            | .include | map(select(.repo as $r | $repos | index($r)))
+          ' .github/workflows/dispatch-matrix.json)
+
+          # Split into Lambda and ECS subsets
+          LAMBDA_INCLUDE=$(echo "$FILTERED" | jq -c 'map(select(.kind == "lambda"))')
+          ECS_INCLUDE=$(echo "$FILTERED" | jq -c 'map(select(.kind == "ecs"))')
+
+          echo "lambda_matrix={\"include\":$LAMBDA_INCLUDE}" >> $GITHUB_OUTPUT
+          echo "ecs_matrix={\"include\":$ECS_INCLUDE}" >> $GITHUB_OUTPUT
+
+          echo "lambda_count=$(echo "$LAMBDA_INCLUDE" | jq -r 'length')" >> $GITHUB_OUTPUT
+          echo "ecs_count=$(echo "$ECS_INCLUDE" | jq -r 'length')" >> $GITHUB_OUTPUT
+
+          # Determine if common-lambda-base is requested explicitly (check stripped names)
+          if printf '%s' "$STRIPPED_REPOS" | tr ',' '\n' | grep -Fxq 'common-lambda-base'; then
+            echo "include_common_base=true" >> $GITHUB_OUTPUT
+          else
+            echo "include_common_base=false" >> $GITHUB_OUTPUT
+          fi
+
+          echo "Matrix summary:"
+          echo "  Lambda entries: $(echo "$LAMBDA_INCLUDE" | jq -r 'length')"
+          echo "  ECS entries: $(echo "$ECS_INCLUDE" | jq -r 'length')"
+
+
+
+  build-common-lambda-base:
+    needs: [validate-inputs, prepare-matrix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.aws_account_id }}:role/vc-github-oidc-role
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Compute branch safe name
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c '[:alnum:]' '-' | sed 's/--*/-/g' | sed 's/^-//; s/-$//')
+          echo "BRANCH_SAFE=$BRANCH_SAFE" >> "$GITHUB_ENV"
+
+      - name: Generate tags for common-lambda-base
+        if: ${{ needs.prepare-matrix.outputs.include_common_base == 'true' }}
+        id: common-tags
+        uses: ./.github/actions/generate-image-tags
+        with:
+          image_type: common-base
+          is_dev_account: ${{ needs.validate-inputs.outputs.is_dev_account }}
+          branch_safe: ${{ env.BRANCH_SAFE }}
+
+      - name: Maybe build and push common-lambda-base image
+        run: |
+          set -euo pipefail
+
+          if [ "${{ needs.prepare-matrix.outputs.include_common_base }}" != "true" ]; then
+            echo "common-lambda-base not requested; skipping build."
+            exit 0
+          fi
+
+          # ECR registry hostname returned by the login step
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="common-lambda-base"
+          COMMON_FOLDER="src/common/"
+
+          # Ensure the ECR repository exists (idempotent)
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 || \
+          aws ecr create-repository --repository-name "$ECR_REPOSITORY"
+
+          echo "Building common-lambda-base Docker image"
+          echo "Using folder: ${COMMON_FOLDER}"
+
+          # Build the Docker image with standardized tags
+          BUILD_CMD="docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.commit_tag }} -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.latest_tag }}"
+          
+          # Conditionally add dev_latest_tag if present
+          if [ -n "${{ steps.common-tags.outputs.dev_latest_tag }}" ]; then
+            BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.dev_latest_tag }}"
+          fi
+          
+          BUILD_CMD="$BUILD_CMD $COMMON_FOLDER"
+          
+          echo "Executing: $BUILD_CMD"
+          eval $BUILD_CMD
+
+          # Push all tags
+          echo "Pushing Docker images to ECR"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.commit_tag }}"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.latest_tag }}"
+          if [ -n "${{ steps.common-tags.outputs.dev_latest_tag }}" ]; then
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.dev_latest_tag }}"
+          fi
+
+          echo "Successfully pushed common-lambda-base:"
+          echo "  - $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.commit_tag }}"
+          echo "  - $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.latest_tag }}"
+
+  build-and-push-lambdas:
+    needs: [validate-inputs, prepare-matrix, build-common-lambda-base]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJson(needs.prepare-matrix.outputs.lambda_matrix) }}
+      fail-fast: false
+    if: ${{ needs.prepare-matrix.outputs.lambda_count != '0' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.aws_account_id }}:role/vc-github-oidc-role
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Compute branch safe name
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c '[:alnum:]' '-' | sed 's/--*/-/g' | sed 's/^-//; s/-$//')
+          echo "BRANCH_SAFE=$BRANCH_SAFE" >> "$GITHUB_ENV"
+
+      - name: Generate tags for Lambda
+        id: lambda-tags
+        uses: ./.github/actions/generate-image-tags
+        with:
+          image_type: lambda
+          is_dev_account: ${{ needs.validate-inputs.outputs.is_dev_account }}
+          branch_safe: ${{ env.BRANCH_SAFE }}
+          image_name: ${{ matrix.name }}
+
+      - name: Build and push Lambda Docker image
+        run: |
+          set -euo pipefail
+
+          # ECR registry hostname returned by the login step (e.g., 123456789012.dkr.ecr.us-east-1.amazonaws.com)
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="${{ matrix.repo }}"
+          LAMBDA_FOLDER="${{ matrix.folder }}"
+
+          # In development, optionally use an environment-unique ECR repo if it exists
+          if [ "${{ needs.validate-inputs.outputs.is_dev_account }}" = "true" ] && [ -n "${{ inputs.resource_prefix }}" ]; then
+            CANDIDATE_REPO="${{ inputs.resource_prefix }}-${ECR_REPOSITORY}"
+            if aws ecr describe-repositories --repository-names "$CANDIDATE_REPO" >/dev/null 2>&1; then
+              echo "Using environment-specific ECR repository: $CANDIDATE_REPO"
+              ECR_REPOSITORY="$CANDIDATE_REPO"
+            else
+              echo "Environment-specific ECR repository not found; using shared repo: $ECR_REPOSITORY"
+            fi
+          fi
+
+          # Ensure the ECR repository exists (idempotent)
+          # If the repository is missing, create it so pushes will succeed
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 || \
+          aws ecr create-repository --repository-name "$ECR_REPOSITORY"
+
+          if [ -f "${LAMBDA_FOLDER}Dockerfile" ]; then
+            COMMON_IMAGE="${{ inputs.aws_account_id }}.dkr.ecr.us-east-1.amazonaws.com/common-lambda-base:${{ steps.lambda-tags.outputs.common_tag }}"
+
+            # Build the Docker image with standardized tags
+            echo "Building Docker image for ${LAMBDA_FOLDER} -> ${ECR_REPOSITORY}"
+            echo "Using common base image from ECR: ${COMMON_IMAGE}"
+            
+            # Build command with base tags
+            BUILD_CMD="docker build --build-arg COMMON_BASE_IMAGE=${COMMON_IMAGE} -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.commit_tag }} -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.latest_tag }}"
+            
+            # Conditionally add dev_latest_tag if present
+            if [ -n "${{ steps.lambda-tags.outputs.dev_latest_tag }}" ]; then
+              BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.dev_latest_tag }}"
+            fi
+            
+            BUILD_CMD="$BUILD_CMD $LAMBDA_FOLDER"
+            
+            echo "Executing: $BUILD_CMD"
+            eval $BUILD_CMD
+
+            # Push all tags
+            echo "Pushing Docker images"
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.commit_tag }}"
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.latest_tag }}"
+            if [ -n "${{ steps.lambda-tags.outputs.dev_latest_tag }}" ]; then
+              docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.dev_latest_tag }}"
+            fi
+
+            echo "Pushed: $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.commit_tag }} and :${{ steps.lambda-tags.outputs.latest_tag }}"
+          else
+            # No Dockerfile for this matrix entry; skip gracefully so the matrix can proceed
+            echo "Dockerfile not found at ${LAMBDA_FOLDER} — skipping"
+          fi
+
+    # Note: This workflow intentionally does NOT update Lambda functions; it only pushes images to ECR
+
+  build-and-push-ecs:
+    needs: [validate-inputs, prepare-matrix, build-common-lambda-base]
+    if: ${{ needs.prepare-matrix.outputs.ecs_count != '0' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJson(needs.prepare-matrix.outputs.ecs_matrix) }}
+      fail-fast: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.aws_account_id }}:role/vc-github-oidc-role
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Compute branch safe name
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c '[:alnum:]' '-' | sed 's/--*/-/g' | sed 's/^-//; s/-$//')
+          echo "BRANCH_SAFE=$BRANCH_SAFE" >> "$GITHUB_ENV"
+
+      - name: Generate tags for ECS
+        id: ecs-tags
+        uses: ./.github/actions/generate-image-tags
+        with:
+          image_type: ecs
+          is_dev_account: ${{ needs.validate-inputs.outputs.is_dev_account }}
+          branch_safe: ${{ env.BRANCH_SAFE }}
+          image_name: ${{ matrix.tag_prefix || matrix.name || 'service' }}
+
+      - name: Build and push ECS Docker image
+        run: |
+          set -euo pipefail
+
+          # ECR repo and folder for the ECS service
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="${{ matrix.repo }}"
+          ECS_FOLDER="${{ matrix.folder }}"
+
+          # In development, optionally use an environment-unique ECR repo if it exists
+          if [ "${{ needs.validate-inputs.outputs.is_dev_account }}" = "true" ] && [ -n "${{ inputs.resource_prefix }}" ]; then
+            CANDIDATE_REPO="${{ inputs.resource_prefix }}-${ECR_REPOSITORY}"
+            if aws ecr describe-repositories --repository-names "$CANDIDATE_REPO" >/dev/null 2>&1; then
+              echo "Using environment-specific ECR repository: $CANDIDATE_REPO"
+              ECR_REPOSITORY="$CANDIDATE_REPO"
+            else
+              echo "Environment-specific ECR repository not found; using shared repo: $ECR_REPOSITORY"
+            fi
+          fi
+
+          # Create repository if it doesn't exist (idempotent)
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 || \
+          aws ecr create-repository --repository-name "$ECR_REPOSITORY"
+
+          # Prepare vendored common code expected by the ECS Dockerfile
+          mkdir -p "$ECS_FOLDER/vc"
+          cp -r src/common/models "$ECS_FOLDER/vc/"
+          cp -r src/common/storage "$ECS_FOLDER/vc/"
+          cp -r src/common/dataservices "$ECS_FOLDER/vc/"
+          cp -r src/common/utils "$ECS_FOLDER/vc/"
+          cp src/common/requirements.txt "$ECS_FOLDER/vc/"
+          touch "$ECS_FOLDER/vc/__init__.py"
+
+          echo "Building ECS Docker image"
+          
+          # Build command with base tags
+          BUILD_CMD="docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.commit_tag }}"
+          
+          # Conditionally add latest_tag if present
+          if [ -n "${{ steps.ecs-tags.outputs.latest_tag }}" ]; then
+            BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.latest_tag }}"
+          fi
+          
+          BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.env_latest_tag }}"
+          
+          # Conditionally add dev_latest_tag if present
+          if [ -n "${{ steps.ecs-tags.outputs.dev_latest_tag }}" ]; then
+            BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.dev_latest_tag }}"
+          fi
+          
+          BUILD_CMD="$BUILD_CMD $ECS_FOLDER"
+          
+          echo "Executing: $BUILD_CMD"
+          eval $BUILD_CMD
+
+          echo "Pushing ECS Docker images to ECR"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.commit_tag }}"
+          if [ -n "${{ steps.ecs-tags.outputs.latest_tag }}" ]; then
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.latest_tag }}"
+          fi
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.env_latest_tag }}"
+          if [ -n "${{ steps.ecs-tags.outputs.dev_latest_tag }}" ]; then
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.dev_latest_tag }}"
+          fi
+
+          echo "Pushed ECS image tags: ${{ steps.ecs-tags.outputs.commit_tag }}, ${{ steps.ecs-tags.outputs.latest_tag }}, ${{ steps.ecs-tags.outputs.env_latest_tag }}"
+
+          # Clean up the copied common code
+          rm -rf "$ECS_FOLDER/vc"
+
+  notify-webhook:
+    needs: [validate-inputs, prepare-matrix, build-common-lambda-base, build-and-push-lambdas, build-and-push-ecs]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ inputs.aws_account_id }}:role/vc-github-oidc-role
+          aws-region: us-east-1
+
+      - name: Invoke API Gateway webhook
+        run: |
+          set -euo pipefail
+          
+          WEBHOOK_URL="${{ inputs.webhook_url }}"
+          
+          # Skip if no webhook URL is provided
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "No webhook URL provided. Skipping webhook notification."
+            exit 0
+          fi
+          
+          # Convert comma/newline-separated repositories string to JSON array
+          REPOS_RAW='${{ inputs.repositories }}'
+          REPOS_JSON=$(printf '%s' "$REPOS_RAW" | tr '\n' ',' | tr -s ' ' | sed 's/,\+/,/g; s/^,//; s/,$//' | jq -R 'split(",") | map(select(length > 0) | gsub("^[[:space:]]+|[[:space:]]+$";""))')
+          
+          # Build JSON payload
+          PAYLOAD=$(jq -n \
+            --arg env "${{ inputs.environment }}" \
+            --arg prefix "${{ inputs.resource_prefix }}" \
+            --argjson repos "$REPOS_JSON" \
+            '{
+              "environment": $env,
+              "resource_prefix": $prefix,
+              "repositories": $repos
+            }'
+          )
+          
+          echo "Invoking webhook at: $WEBHOOK_URL"
+          echo "Payload:"
+          echo "$PAYLOAD" | jq '.'
+          
+          # Invoke the webhook
+          HTTP_STATUS=$(curl -s -o /tmp/webhook-response.json -w "%{http_code}" \
+            -X POST \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "$WEBHOOK_URL")
+          
+          echo "HTTP Status: $HTTP_STATUS"
+          echo "Response:"
+          cat /tmp/webhook-response.json || echo "(no response body)"
+          
+          if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+            echo "Webhook invoked successfully"
+          else
+            echo "Warning: Webhook returned non-success status code: $HTTP_STATUS"
+            # Don't fail the job even if webhook fails
+          fi
+
+
+

@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "VC_Staging_Bruno_9_25",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

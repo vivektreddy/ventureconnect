@@ -1,0 +1,26 @@
+meta {
+  name: populate_deal_pipeline
+  type: http
+  seq: 6
+}
+
+get {
+  url: http://localhost:9020/2015-03-31/functions/function/invocations
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "resource": "/board",
+    "httpMethod": "GET",
+    "headers": {
+      "x-user-id": "{{x-user-id}}",
+      "x-organization-id": "{{x-organization-id}}"
+    }
+  }
+}
+
+settings {
+  encodeUrl: true
+}

@@ -1,0 +1,236 @@
+name: Deploy to AWS S3
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: read
+  actions: write
+
+concurrency:
+  group: deploy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: us-east-1
+      FRONTEND_ENV_KEYS: ${{ vars.FRONTEND_ENV_KEYS }}
+      WORKFLOW_ENVIRONMENT: ${{ github.ref_name == 'main' && 'staging' || 'development' }}
+      API_URL_SCHEME: https
+      SELECTED_ROLE_TO_ASSUME: ${{ github.ref_name == 'main' && secrets.AWS_ROLE_TO_ASSUME_STAGING || secrets.AWS_ROLE_TO_ASSUME_DEVELOPMENT }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Determine environment
+        id: determine_env
+        run: |
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            echo "environment=staging" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=development" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Export environment variable
+        run: echo "WORKFLOW_ENVIRONMENT=${{ steps.determine_env.outputs.environment }}" >> "$GITHUB_ENV"
+
+      - name: Compute CFN stack names (frontend and env)
+        id: compute_stack_name
+        env:
+          ENVIRONMENT: ${{ steps.determine_env.outputs.environment }}
+          BRANCH_EFFECTIVE: ${{ github.ref_name }}
+        run: |
+          ENVIRONMENT="${ENVIRONMENT}"
+          BRANCH="${BRANCH_EFFECTIVE}"
+          if [ "$ENVIRONMENT" = "development" ] && [ -n "$BRANCH" ] && [ "$BRANCH" != "main" ] && [ "$BRANCH" != "master" ]; then
+            SAFE_BRANCH=$(echo "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g')
+            STACK_NAME_FRONTEND="VentureConnect-Frontend-dev-$SAFE_BRANCH"
+            STACK_NAME_ENV="VentureConnect-Env-dev-$SAFE_BRANCH"
+          else
+            STACK_NAME_FRONTEND="VentureConnect-Frontend-$ENVIRONMENT"
+            STACK_NAME_ENV="VentureConnect-Env-$ENVIRONMENT"
+          fi
+          echo "CFN_STACK_NAME_FRONTEND=$STACK_NAME_FRONTEND" >> "$GITHUB_ENV"
+          echo "CFN_STACK_NAME_ENV=$STACK_NAME_ENV" >> "$GITHUB_ENV"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Debug OIDC claims
+        run: |
+          set -euo pipefail
+          resp=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")
+          tok=$(echo "$resp" | jq -r .value)
+          payload=$(echo "$tok" | cut -d. -f2)
+          # Decode base64url payload
+          rem=$(( ${#payload} % 4 ))
+          if [ $rem -eq 2 ]; then payload="${payload}=="; elif [ $rem -eq 3 ]; then payload="${payload}="; fi
+          claims=$(echo "$payload" | tr '_-' '/+' | base64 -d)
+          echo "OIDC sub: $(echo "$claims" | jq -r .sub)"
+          echo "OIDC aud: $(echo "$claims" | jq -r .aud)"
+          echo "OIDC repository: $(echo "$claims" | jq -r '.repository // empty')"
+          echo "OIDC ref: $(echo "$claims" | jq -r '.ref // empty')"
+          echo "OIDC environment: $(echo "$claims" | jq -r '.environment // empty')"
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ env.SELECTED_ROLE_TO_ASSUME }}
+          role-session-name: github-actions-${{ github.run_id }}
+          aws-region: 'us-east-1'
+
+      - name: Resolve CloudFormation outputs (frontend and env)
+        run: |
+          resolved_any=0
+          if [ -n "${CFN_STACK_NAME_FRONTEND:-}" ]; then
+            echo "Resolving outputs from frontend stack: $CFN_STACK_NAME_FRONTEND"
+            outputs_frontend=$(aws cloudformation describe-stacks \
+              --stack-name "$CFN_STACK_NAME_FRONTEND" \
+              --query 'Stacks[0].Outputs' \
+              --output json)
+            if [ -n "$outputs_frontend" ] && [ "$outputs_frontend" != "null" ]; then
+              echo "$outputs_frontend" | jq -r '.[] | "\(.OutputKey)=\(.OutputValue)"' >> "$GITHUB_ENV"
+              resolved_any=1
+              # Bucket: key starts with FrontendSiteSiteBucketName
+              if [ -z "${AWS_S3_BUCKET:-}" ]; then
+                bucket=$(echo "$outputs_frontend" | jq -r '.[] | select(.OutputKey|startswith("FrontendSiteSiteBucketName")) | .OutputValue' | head -n1)
+                if [ -n "$bucket" ] && [ "$bucket" != "null" ]; then echo "AWS_S3_BUCKET=$bucket" >> "$GITHUB_ENV"; fi
+              fi
+            fi
+          fi
+          if [ -n "${CFN_STACK_NAME_ENV:-}" ]; then
+            echo "Resolving outputs from env stack: $CFN_STACK_NAME_ENV"
+            outputs_env=$(aws cloudformation describe-stacks \
+              --stack-name "$CFN_STACK_NAME_ENV" \
+              --query 'Stacks[0].Outputs' \
+              --output json)
+            if [ -n "$outputs_env" ] && [ "$outputs_env" != "null" ]; then
+              echo "$outputs_env" | jq -r '.[] | "\(.OutputKey)=\(.OutputValue)"' >> "$GITHUB_ENV"
+              resolved_any=1
+              # API URL: key starts with CustomDomainName
+              if [ -z "${VITE_API_URL:-}" ]; then
+                api_val=$(echo "$outputs_env" | jq -r '.[] | select(.OutputKey|startswith("CustomDomainName")) | .OutputValue' | head -n1)
+                if [ -n "$api_val" ] && [ "$api_val" != "null" ]; then
+                  if echo "$api_val" | grep -qiE '^https?://'; then
+                    vite_api_url="$api_val"
+                  else
+                    scheme=${API_URL_SCHEME:-https}
+                    vite_api_url="$scheme://$api_val"
+                  fi
+                  echo "VITE_API_URL=$vite_api_url" >> "$GITHUB_ENV"
+                fi
+              fi
+            fi
+          fi
+          if [ "$resolved_any" -eq 0 ]; then
+            echo "No CloudFormation outputs resolved."
+          else
+            echo "CloudFormation outputs exported to environment."
+          fi
+
+      - name: Merge FRONTEND_ENV_FILE into build env (VITE_ only)
+        env:
+          FRONTEND_ENV_FILE: ${{ secrets.FRONTEND_ENV_FILE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${FRONTEND_ENV_FILE:-}" ]; then exit 0; fi
+          printf '%b' "${FRONTEND_ENV_FILE}" | tr -d '\r' | while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            case "$line" in \#*) continue ;; esac
+            if echo "$line" | grep -q '='; then sep='='; elif echo "$line" | grep -q ':'; then sep=':'; else continue; fi
+            key=$(printf '%s' "$line" | cut -d"$sep" -f1 | xargs)
+            val=$(printf '%s' "$line" | cut -d"$sep" -f2- | xargs)
+            case "$key" in VITE_*) : ;; *) continue ;; esac
+            if [ -z "${!key:-}" ]; then
+              echo "$key=$val" >> "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Debug env merge and .env contents (pre-build)
+        env:
+          FRONTEND_ENV_FILE: ${{ secrets.FRONTEND_ENV_FILE }}
+        run: |
+          set -euxo pipefail
+          echo "DEBUG: merge step executed"
+          echo "DEBUG: VITE_* in job env:"
+          env | grep '^VITE_' | cut -d= -f1 | sed 's/^/  env key: /' || true
+          echo "DEBUG: keys in FRONTEND_ENV_FILE:"
+          if [ -n "${FRONTEND_ENV_FILE:-}" ]; then
+            printf '%b' "${FRONTEND_ENV_FILE}" | tr -d '\r' | awk -F'[=:]' '/^[^#].+[=:]/ {print "  secret key: "$1}'
+          else
+            echo "  (empty)"
+          fi
+
+      - name: Create root .env for Vite (pre-build)
+        env:
+          FRONTEND_ENV_FILE: ${{ secrets.FRONTEND_ENV_FILE }}
+        run: |
+          set -euo pipefail
+          : > .env
+          echo "VITE_ENV=$WORKFLOW_ENVIRONMENT" >> .env
+          if [ -n "${FRONTEND_ENV_KEYS:-}" ]; then
+            IFS=',' read -r -a keys <<< "$FRONTEND_ENV_KEYS"
+            for key in "${keys[@]}"; do
+              key_trimmed=$(echo "$key" | xargs)
+              if [ -n "${!key_trimmed:-}" ]; then
+                if ! grep -q "^$key_trimmed=" .env; then echo "$key_trimmed=${!key_trimmed}" >> .env; fi
+              fi
+            done
+          else
+            env | grep '^VITE_' >> .env || true
+          fi
+          if [ -n "${FRONTEND_ENV_FILE:-}" ]; then
+            printf '%b' "${FRONTEND_ENV_FILE}" | tr -d '\r' | while IFS= read -r line; do
+              [ -z "$line" ] && continue
+              case "$line" in \#*) continue ;; esac
+              if echo "$line" | grep -q '='; then sep='='; elif echo "$line" | grep -q ':'; then sep=':'; else continue; fi
+              key=$(printf '%s' "$line" | cut -d"$sep" -f1 | xargs)
+              val=$(printf '%s' "$line" | cut -d"$sep" -f2- | xargs)
+              case "$key" in VITE_*) : ;; *) continue ;; esac
+              if ! grep -q "^$key=" .env; then echo "$key=$val" >> .env; fi
+            done
+          fi
+
+      - name: Deduplicate root .env keys (pre-build)
+        run: |
+          set -euo pipefail
+          if [ -f .env ]; then
+            awk -F= '!seen[$1]++' .env > .env.tmp && mv .env.tmp .env
+          fi
+
+      - name: Debug root .env keys (pre-build)
+        run: |
+          set -euxo pipefail
+          if [ -f .env ]; then
+            echo "DEBUG: keys in .env:"
+            awk -F= '/^[^#].+=/ {print "  dotenv key: "$1}' .env || true
+            echo "DEBUG: line ending markers for .env (look for ^M):"
+            cat -A .env || true
+          else
+            echo ".env not found"
+          fi
+
+      - name: Build Vite Project
+        run: npm run build
+
+
+      - name: Ensure AWS_S3_BUCKET from CFN or secret
+        run: |
+          if [ -z "${AWS_S3_BUCKET:-}" ]; then
+            echo "AWS_S3_BUCKET=${{ secrets.AWS_S3_BUCKET }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Deploy to S3
+        run: aws s3 sync dist s3://$AWS_S3_BUCKET --delete --follow-symlinks

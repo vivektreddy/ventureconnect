@@ -1,0 +1,33 @@
+meta {
+  name: create_deal_flow_stages1
+  type: http
+  seq: 2
+}
+
+post {
+  url: http://localhost:9004/2015-03-31/functions/function/invocations
+  body: json
+  auth: inherit
+}
+
+headers {
+  Content-Type: application/json
+  x-user-id: 0198b1b0-e391-7738-8452-068f1693d4ae
+  x-organization-id: 0198fc22-95cd-7322-b827-48b9234724e4
+}
+
+body:json {
+  {
+    "resource": "/deal-flow-stage",
+    "httpMethod": "POST",
+    "headers": {
+      "x-user-id": "{{x-user-id}}",
+      "x-organization-id": "{{x-organization-id}}"
+    },
+    "body": "{\"stage_name\": \"Qualified Lead3\", \"display_order\": 0}"
+  }
+}
+
+settings {
+  encodeUrl: false
+}

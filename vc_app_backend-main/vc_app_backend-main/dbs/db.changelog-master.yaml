@@ -1,0 +1,5 @@
+databaseChangeLog:
+  - include:
+      file: changelog/2025-08-22-changes.yaml
+      relativeToChangelogFile: true
+

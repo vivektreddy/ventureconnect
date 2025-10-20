@@ -1,0 +1,78 @@
+name: Dispatch infra workflow on new branch
+
+on:
+  create:
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: ${{ github.event.ref_type == 'branch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub App installation token for infra repo
+        id: app_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ vars.INFRA_OWNER }}
+          repositories: ${{ vars.INFRA_REPO }}
+      - name: Dispatch to infrastructure repo (prefer branch, fallback to main)
+        env:
+          INFRA_OWNER: ${{ vars.INFRA_OWNER }}
+          INFRA_REPO: ${{ vars.INFRA_REPO }}
+          INFRA_WORKFLOW_FILE: ${{ vars.INFRA_WORKFLOW_FILE }}
+          TOKEN: ${{ steps.app_token.outputs.token }}
+          CREATED_BRANCH: ${{ github.event.ref }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${INFRA_OWNER:-}" ] || [ -z "${INFRA_REPO:-}" ] || [ -z "${INFRA_WORKFLOW_FILE:-}" ] || [ -z "${TOKEN:-}" ]; then
+            echo "Missing required configuration. Ensure repository variables INFRA_OWNER, INFRA_REPO, INFRA_WORKFLOW_FILE and secret INFRA_REPO_TOKEN are set."
+            exit 1
+          fi
+
+          fallback_branch="main"
+          # URL-encode branch names for API path segments (handle slashes)
+          ENCODED_CREATED_BRANCH="${CREATED_BRANCH//\//%2F}"
+
+          echo "Checking if branch '${CREATED_BRANCH}' exists in ${INFRA_OWNER}/${INFRA_REPO} ..."
+          branch_status=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${INFRA_OWNER}/${INFRA_REPO}/branches/${ENCODED_CREATED_BRANCH}")
+
+          if [ "${branch_status}" = "200" ]; then
+            ref="${CREATED_BRANCH}"
+            echo "Branch exists in target repo. Using ref='${ref}'."
+          else
+            echo "Branch does not exist in target repo (status=${branch_status}). Falling back to '${fallback_branch}'."
+            ENCODED_FB="${fallback_branch//\//%2F}"
+            fb_status=$(curl -s -o /dev/null -w "%{http_code}" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${INFRA_OWNER}/${INFRA_REPO}/branches/${ENCODED_FB}")
+            if [ "${fb_status}" != "200" ]; then
+              echo "Fallback branch '${fallback_branch}' not found in ${INFRA_OWNER}/${INFRA_REPO} (status=${fb_status})."
+              exit 1
+            fi
+            ref="${fallback_branch}"
+          fi
+
+          echo "Dispatching workflow '${INFRA_WORKFLOW_FILE}' on ref '${ref}' in ${INFRA_OWNER}/${INFRA_REPO} ..."
+          dispatch_status=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${INFRA_OWNER}/${INFRA_REPO}/actions/workflows/${INFRA_WORKFLOW_FILE}/dispatches" \
+            -d "{\"ref\":\"${ref}\",\"inputs\":{\"branch\":\"${CREATED_BRANCH}\"}}")
+
+          if [ "${dispatch_status}" -ge 200 ] && [ "${dispatch_status}" -lt 300 ]; then
+            echo "Workflow dispatched successfully (HTTP ${dispatch_status})."
+          else
+            echo "Failed to dispatch workflow (HTTP ${dispatch_status}). Check that the workflow file exists on ref '${ref}' and is workflow_dispatch-enabled."
+            exit 1
+          fi
+
+

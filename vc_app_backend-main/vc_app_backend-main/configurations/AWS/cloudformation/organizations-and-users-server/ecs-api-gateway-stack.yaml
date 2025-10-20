@@ -1,0 +1,400 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'ECS EC2 integration with existing HTTP API Gateway for development - cost-effective t3.micro instances without load balancer'
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC ID where resources will be created
+    
+  PublicSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Public subnet IDs for ECS instances
+    
+  KeyPairName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: EC2 Key Pair for ECS instances
+    
+  Environment:
+    Type: String
+    Default: development
+    AllowedValues: [development, staging, production]
+    Description: Environment name
+    
+  AppName:
+    Type: String
+    Default: venture-connect
+    Description: Application name
+    
+  ContainerImage:
+    Type: String
+    Description: ECR URI for the container image (e.g., 123456789012.dkr.ecr.us-east-1.amazonaws.com/my-app:latest)
+    Default: 'nginx:latest'
+    
+  ExistingApiGatewayId:
+    Type: String
+    Description: ID of the existing HTTP API Gateway to integrate with
+    
+  ApiGatewayStage:
+    Type: String
+    Description: Stage name of the existing API Gateway
+    Default: 'development'
+    
+  OrganizationsRoutePrefix:
+    Type: String
+    Description: Route prefix for Organizations endpoints (e.g., /api/v1/organizations)
+    Default: '/api/v1/organizations'
+    
+  UsersRoutePrefix:
+    Type: String
+    Description: Route prefix for Users endpoints (e.g., /api/v1/users)
+    Default: '/api/v1/users'
+    
+  ExistingECSSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: ID of the existing ECS Security Group
+    
+  ExistingVPCLinkSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: ID of the existing VPC Link Security Group
+    
+  ExistingECSTaskExecutionRoleArn:
+    Type: String
+    Description: ARN of the existing ECS Task Execution Role
+    
+  ExistingECSTaskRoleArn:
+    Type: String
+    Description: ARN of the existing ECS Task Role
+    
+  ExistingECSInstanceRoleArn:
+    Type: String
+    Description: ARN of the existing ECS Instance Role
+    
+  SupabaseUrl:
+    Type: String
+    Description: Supabase URL for the application
+    
+  SupabaseKeySecretArn:
+    Type: String
+    Description: ARN of the AWS Secrets Manager secret containing the Supabase API key
+    
+  # Additional environment variables for orgs-and-users service
+  DbSecretName:
+    Type: String
+    Description: Name of the AWS Secrets Manager secret containing database credentials
+    
+  BucketName:
+    Type: String
+    Description: Name of the S3 bucket for file storage
+    
+  SupabaseSecretName:
+    Type: String
+    Description: Name of the AWS Secrets Manager secret containing Supabase credentials
+    
+  DefaultRedirectUrl:
+    Type: String
+    Description: Default redirect URL for the application
+    Default: 'https://app.venture-connect.com'
+
+Resources:
+  # Instance Profile for existing role
+  ECSInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Select [1, !Split ['/', !Select [5, !Split [':', !Ref ExistingECSInstanceRoleArn]]]]
+
+  # ECS Cluster
+  ECSCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub '${AppName}-${Environment}-cluster'
+      ClusterSettings:
+        - Name: containerInsights
+          Value: disabled  # Disabled to save costs in development
+      Tags:
+        - Key: Name
+          Value: !Sub '${AppName}-${Environment}-cluster'
+
+  # Launch Template for ECS Instances
+  ECSLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub '${AppName}-${Environment}-ecs-launch-template'
+      LaunchTemplateData:
+        ImageId: !Sub '{{resolve:ssm:/aws/service/ecs/optimized-ami/amazon-linux-2/recommended/image_id:1}}'
+        InstanceType: t3.micro
+        IamInstanceProfile:
+          Arn: !GetAtt ECSInstanceProfile.Arn
+        SecurityGroupIds:
+          - !Ref ExistingECSSecurityGroupId
+        KeyName: !Ref KeyPairName
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            echo ECS_CLUSTER=${ECSCluster} >> /etc/ecs/ecs.config
+            echo ECS_ENABLE_CONTAINER_METADATA=true >> /etc/ecs/ecs.config
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: !Sub '${AppName}-${Environment}-ecs-instance'
+
+  # Auto Scaling Group
+  ECSAutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub '${AppName}-${Environment}-ecs-asg'
+      VPCZoneIdentifier: !Ref PublicSubnetIds
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ECSLaunchTemplate
+        Version: !GetAtt ECSLaunchTemplate.LatestVersionNumber
+      MinSize: 1
+      MaxSize: 2
+      DesiredCapacity: 1
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 300
+      Tags:
+        - Key: Name
+          Value: !Sub '${AppName}-${Environment}-ecs-instance'
+          PropagateAtLaunch: true
+
+  # Capacity Provider
+  ECSCapacityProvider:
+    Type: AWS::ECS::CapacityProvider
+    Properties:
+      Name: !Sub '${AppName}-${Environment}-capacity-provider'
+      AutoScalingGroupProvider:
+        AutoScalingGroupArn: !Ref ECSAutoScalingGroup
+        ManagedScaling:
+          Status: ENABLED
+          TargetCapacity: 100
+          MinimumScalingStepSize: 1
+          MaximumScalingStepSize: 1
+        ManagedTerminationProtection: DISABLED
+      Tags:
+        - Key: Name
+          Value: !Sub '${AppName}-${Environment}-capacity-provider'
+
+  # Associate Capacity Provider with Cluster
+  ECSClusterCapacityProviderAssociation:
+    Type: AWS::ECS::ClusterCapacityProviderAssociations
+    Properties:
+      Cluster: !Ref ECSCluster
+      CapacityProviders:
+        - !Ref ECSCapacityProvider
+      DefaultCapacityProviderStrategy:
+        - CapacityProvider: !Ref ECSCapacityProvider
+          Weight: 1
+
+  # Service Discovery
+  ServiceDiscoveryNamespace:
+    Type: AWS::ServiceDiscovery::PrivateDnsNamespace
+    Properties:
+      Name: !Sub '${AppName}-${Environment}.local'
+      Vpc: !Ref VpcId
+      Description: !Sub 'Service discovery namespace for ${AppName} ${Environment}'
+
+  ServiceDiscoveryService:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: api-service
+      NamespaceId: !Ref ServiceDiscoveryNamespace
+      DnsConfig:
+        DnsRecords:
+          - Type: SRV
+            TTL: 60
+        RoutingPolicy: MULTIVALUE
+      HealthCheckCustomConfig:
+        FailureThreshold: 1
+
+  # ECS Task Definition
+  ECSTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${AppName}-${Environment}-api'
+      NetworkMode: bridge
+      RequiresCompatibilities:
+        - EC2
+      ExecutionRoleArn: !Ref ExistingECSTaskExecutionRoleArn
+      TaskRoleArn: !Ref ExistingECSTaskRoleArn
+      ContainerDefinitions:
+        - Name: api-container
+          Image: !Ref ContainerImage
+          Memory: 512
+          Essential: true
+          PortMappings:
+            - ContainerPort: 8000
+              Protocol: tcp
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ECSLogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ecs
+          Environment:
+            - Name: ENVIRONMENT
+              Value: !Ref Environment
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: SUPABASE_URL
+              Value: !Ref SupabaseUrl
+            - Name: DB_SECRET_NAME
+              Value: !Ref DbSecretName
+            - Name: BUCKET_NAME
+              Value: !Ref BucketName
+            - Name: SUPABASE_SECRET_NAME
+              Value: !Ref SupabaseSecretName
+            - Name: DEFAULT_REDIRECT_URL
+              Value: !Ref DefaultRedirectUrl
+          Secrets:
+            - Name: SUPABASE_KEY
+              ValueFrom: !Ref SupabaseKeySecretArn
+          MountPoints: []
+          VolumesFrom: []
+      Tags:
+        - Key: Name
+          Value: !Sub '${AppName}-${Environment}-task-definition'
+
+  # CloudWatch Log Group
+  ECSLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${AppName}-${Environment}'
+      RetentionInDays: 7  # Short retention for development to save costs
+
+  # ECS Service
+  ECSService:
+    Type: AWS::ECS::Service
+    DependsOn: ECSClusterCapacityProviderAssociation
+    Properties:
+      ServiceName: !Sub '${AppName}-${Environment}-api-service'
+      Cluster: !Ref ECSCluster
+      TaskDefinition: !Ref ECSTaskDefinition
+      DesiredCount: 1
+      CapacityProviderStrategy:
+        - CapacityProvider: !Ref ECSCapacityProvider
+          Weight: 1
+      DeploymentConfiguration:
+        MaximumPercent: 200
+        MinimumHealthyPercent: 50
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true  # Fail CloudFormation if tasks can't be placed
+      ServiceRegistries:
+        - RegistryArn: !GetAtt ServiceDiscoveryService.Arn
+          ContainerName: api-container
+          ContainerPort: 8000
+      PlacementStrategies:
+        - Type: spread
+          Field: instanceId
+      Tags:
+        - Key: Name
+          Value: !Sub '${AppName}-${Environment}-api-service'
+
+  # VPC Link for API Gateway
+  VPCLink:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: !Sub '${AppName}-${Environment}-vpc-link'
+      SubnetIds: !Ref PublicSubnetIds
+      SecurityGroupIds:
+        - !Ref ExistingVPCLinkSecurityGroupId
+      Tags:
+        Name: !Sub '${AppName}-${Environment}-vpc-link'
+
+  # API Gateway Integration with existing HTTP API
+  HttpApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref ExistingApiGatewayId
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !GetAtt ServiceDiscoveryService.Arn
+      ConnectionType: VPC_LINK
+      ConnectionId: !Ref VPCLink
+      PayloadFormatVersion: '1.0'
+
+  # Organizations API Routes
+  OrganizationsApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ExistingApiGatewayId
+      RouteKey: !Sub 'ANY ${OrganizationsRoutePrefix}/{proxy+}'
+      Target: !Sub 'integrations/${HttpApiIntegration}'
+
+  OrganizationsApiRouteExact:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ExistingApiGatewayId
+      RouteKey: !Sub 'ANY ${OrganizationsRoutePrefix}'
+      Target: !Sub 'integrations/${HttpApiIntegration}'
+
+  # Users API Routes  
+  UsersApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ExistingApiGatewayId
+      RouteKey: !Sub 'ANY ${UsersRoutePrefix}/{proxy+}'
+      Target: !Sub 'integrations/${HttpApiIntegration}'
+
+  UsersApiRouteExact:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref ExistingApiGatewayId
+      RouteKey: !Sub 'ANY ${UsersRoutePrefix}'
+      Target: !Sub 'integrations/${HttpApiIntegration}'
+
+Outputs:
+  ClusterName:
+    Description: ECS Cluster Name
+    Value: !Ref ECSCluster
+    Export:
+      Name: !Sub '${AWS::StackName}-ClusterName'
+
+  ServiceName:
+    Description: ECS Service Name
+    Value: !Ref ECSService
+    Export:
+      Name: !Sub '${AWS::StackName}-ServiceName'
+
+  ServiceDiscoveryNamespaceId:
+    Description: Service Discovery Namespace ID
+    Value: !Ref ServiceDiscoveryNamespace
+    Export:
+      Name: !Sub '${AWS::StackName}-ServiceDiscoveryNamespaceId'
+
+  ServiceDiscoveryServiceArn:
+    Description: Service Discovery Service ARN
+    Value: !GetAtt ServiceDiscoveryService.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ServiceDiscoveryServiceArn'
+
+  VPCLinkId:
+    Description: VPC Link ID for API Gateway integration
+    Value: !Ref VPCLink
+    Export:
+      Name: !Sub '${AWS::StackName}-VPCLinkId'
+
+  ApiGatewayIntegrationId:
+    Description: API Gateway Integration ID for the ECS service
+    Value: !Ref HttpApiIntegration
+    Export:
+      Name: !Sub '${AWS::StackName}-ApiGatewayIntegrationId'
+      
+  OrganizationsEndpointUrl:
+    Description: Organizations endpoint URL accessible via API Gateway
+    Value: !Sub 'https://${ExistingApiGatewayId}.execute-api.${AWS::Region}.amazonaws.com/${ApiGatewayStage}${OrganizationsRoutePrefix}'
+    Export:
+      Name: !Sub '${AWS::StackName}-OrganizationsEndpointUrl'
+      
+  UsersEndpointUrl:
+    Description: Users endpoint URL accessible via API Gateway
+    Value: !Sub 'https://${ExistingApiGatewayId}.execute-api.${AWS::Region}.amazonaws.com/${ApiGatewayStage}${UsersRoutePrefix}'
+    Export:
+      Name: !Sub '${AWS::StackName}-UsersEndpointUrl'
+
+  TaskDefinitionArn:
+    Description: ECS Task Definition ARN
+    Value: !Ref ECSTaskDefinition
+    Export:
+      Name: !Sub '${AWS::StackName}-TaskDefinitionArn' 

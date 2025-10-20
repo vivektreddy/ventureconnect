@@ -1,0 +1,34 @@
+meta {
+  name: create_deal_cards
+  type: http
+  seq: 6
+}
+
+post {
+  url: http://localhost:9001/2015-03-31/functions/function/invocations
+  body: json
+  auth: inherit
+}
+
+headers {
+  Content-Type: application/json
+  x-user-id: 0198b1b0-e391-7738-8452-068f1693d4ae
+  x-organization-id: 0198b1ca-77c0-7a95-a349-28c9f72bfdec
+}
+
+body:json {
+  {
+    "resource": "/deal-cards",
+    "httpMethod": "POST",
+    "headers": {
+      "x-user-id": "{{x-user-id}}",
+      "x-organization-id": "{{x-organization-id}}"
+    },
+    "body": "{\"title\": \"TechStart Inc\", \"description\": \"AI-powered SaaS platform\", \"one_liner\": \"Revolutionary AI solution\", \"industry\": \"Technology\", \"location\": \"San Francisco\", \"website\": \"https://techstart.ai\", \"funding_stage\": \"seed\", \"business_model\": \"SaaS\", \"traction_highlights\": \"100+ beta users\", \"next_steps\": \"Schedule demo\"}"
+  }
+  
+}
+
+settings {
+  encodeUrl: false
+}

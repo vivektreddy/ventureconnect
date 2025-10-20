@@ -1,0 +1,169 @@
+import json
+import boto3
+import os
+import logging
+from datetime import datetime
+from uuid import UUID
+
+from vc.models import DealCardFieldset, DropdownChoice
+from vc.models.enums import FieldDataType
+from vc.utils import FronteggHandler, SecretsManager
+from vc.dataservices import DatabaseConnector
+
+# Configure logging
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+SECRET_NAME = os.getenv('DB_SECRET_NAME', '')
+# Define region_name (using default from environment or us-east-1)
+REGION_NAME = os.environ.get('AWS_REGION', 'us-east-1')
+
+# Create an instance of the SecretsManager
+secrets_manager = SecretsManager(region_name=REGION_NAME)
+# Create an instance of the DatabaseConnector
+db_connector = DatabaseConnector(secrets_manager, REGION_NAME)
+
+
+def lambda_handler(event, context):
+    """
+    Main Lambda handler function
+    
+    Args:
+        event: Lambda event object
+        context: Lambda context object
+    
+    Returns:
+        dict: API Gateway response
+    """
+    try:
+        
+        # Initialize the Frontegg handler
+        auth = FronteggHandler(event, context)
+        
+        # Check authentication
+        if not auth.is_authenticated():
+            return auth.unauthorized_response("Missing user or organization information")
+        
+        # Check if user has permission (defaults to ['admin', 'editor'])
+        if not auth.check_permission():
+            return auth.forbidden_response("You do not have permission to create fieldsets")
+        
+        # Get request body
+        body = auth.get_body()
+        fieldset = None
+        
+        # Check for fieldset value
+        if 'fieldset' in body:
+            fieldset = body['fieldset']
+            if not isinstance(fieldset, dict):
+                return auth.bad_request_response("'fieldset' must be an object")
+            elif not 'name' in fieldset:
+                return auth.bad_request_response("Missing required field: 'name'")
+            elif not "data_type" in fieldset:
+                return auth.bad_request_response("Missing required field: 'data_type'")
+        else:
+            return auth.bad_request_response("Missing required fields: 'fieldset'")
+        
+        # Create session for database operations
+        results = []
+        
+        try:
+            session = db_connector.get_session(SECRET_NAME)
+
+            data_type_enum = None
+
+            # Convert data_type string to enum value
+            try:
+                # Validate data_type is a valid enum value
+                data_type_value = fieldset['data_type']
+                
+                # If it's coming as a string, convert to enum
+                try:
+                    data_type_enum = FieldDataType[data_type_value.lower()]
+                except KeyError:
+                    return auth.bad_request_response(f"Invalid data_type value: {data_type_value}")
+            except Exception as e:
+                logger.error(f"Error converting data_type: {str(e)}")
+                return auth.bad_request_response(f"Invalid data_type: {str(e)}")
+
+            new_fieldset = DealCardFieldset(
+                organization_id=UUID(auth.get_organization()),
+                field_name=fieldset['name'],
+                data_type=data_type_enum  # Use the enum value
+            )
+
+            if 'description' in fieldset:
+                new_fieldset.field_description=fieldset['description']
+            
+            session.add(new_fieldset)
+            session.flush()
+            
+            # If this is a dropdown fieldset, create the choices
+            if data_type_enum == FieldDataType.dropdown and 'choices' in fieldset:
+                if not isinstance(fieldset['choices'], list):
+                    return auth.bad_request_response("'choices' must be a list for dropdown fieldsets")
+                
+                for i, choice in enumerate(fieldset['choices']):
+                    if not isinstance(choice, dict):
+                        return auth.bad_request_response("Each choice must be an object")
+                    if 'value' not in choice or 'label' not in choice:
+                        return auth.bad_request_response("Each choice must have 'value' and 'label' fields")
+                    
+                    new_choice = DropdownChoice(
+                        organization_id=UUID(auth.get_organization()),
+                        fieldset_id=new_fieldset.id,
+                        choice_value=choice['value'],
+                        choice_label=choice['label'],
+                        display_order=i
+                    )
+                    session.add(new_choice)
+            
+            session.commit()
+            
+            # Format response
+            response_data = {
+                'id': str(new_fieldset.id),
+                'created': new_fieldset.created.isoformat() if hasattr(new_fieldset, 'created') else None,
+                'organization_id': str(new_fieldset.organization_id),
+                'name': new_fieldset.field_name,
+                'description': new_fieldset.field_description,
+                'data_type': new_fieldset.data_type.name  # Return the enum name as a string
+            }
+            
+            # If this is a dropdown fieldset, include the choices in the response
+            if data_type_enum == FieldDataType.dropdown:
+                choices = session.query(DropdownChoice).filter(
+                    DropdownChoice.fieldset_id == new_fieldset.id
+                ).order_by(DropdownChoice.display_order).all()
+                
+                response_data['choices'] = [
+                    {
+                        'value': choice.choice_value,
+                        'label': choice.choice_label,
+                        'display_order': choice.display_order
+                    }
+                    for choice in choices
+                ]
+            
+            return auth.success_response(
+                data=response_data,
+                message="Fieldset created successfully",
+                status_code=201
+            )
+            
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Database error: {str(e)}")
+            raise e
+        finally:
+            session.close()
+            
+    except Exception as e:
+        logger.error(f"Error creating fieldset: {str(e)}")
+        return {
+            'statusCode': 500,
+            'body': json.dumps({
+                'message': 'An error occurred while creating the fieldset',
+                'error': str(e)
+            })
+        }

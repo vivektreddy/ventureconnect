@@ -1,0 +1,8 @@
+{
+  "resource": "/board",
+  "httpMethod": "GET",
+  "headers": {
+    "x-user-id": "{{x-user-id}}",
+    "x-organization-id": "{{x-organization-id}}"
+  }
+} 

@@ -1,0 +1,27 @@
+meta {
+  name: Get Kanban Board
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{URL}}/v1/deals/pipeline/populate
+  body: none
+  auth: inherit
+}
+
+headers {
+  x-user-id: {{User_ID}}
+  x-organization-id: {{Organization_ID}}
+}
+
+body:json {
+  {
+      "name": "Test Card 2",
+      "description": "I should now appear in the inbound stage",
+      "custom": {
+        "Test 1": "And here I am",
+        "Test 2": "100"
+      }
+  }
+}

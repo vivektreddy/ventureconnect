@@ -1,0 +1,9 @@
+lambdas/common-layers/database-layer/python/lib
+__pycache__
+.venv
+**/vc
+**/.idea
+scripts/local-testing/.env
+testing/docker-compose.yml
+testing/setup.sql
+.DS_Store

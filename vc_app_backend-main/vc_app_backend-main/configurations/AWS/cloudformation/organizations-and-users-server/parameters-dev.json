@@ -1,0 +1,86 @@
+[
+  {
+    "ParameterKey": "VpcId",
+    "ParameterValue": "vpc-03eced50746fdab17"
+  },
+  {
+    "ParameterKey": "PublicSubnetIds", 
+    "ParameterValue": "subnet-051c2ca48858cfb48,subnet-0baa7f4f33e420235,subnet-04bc02d662ce037cf,subnet-0f5918e302869d01c,subnet-021eef16c76367cd9"
+  },
+  {
+    "ParameterKey": "KeyPairName",
+    "ParameterValue": "orgs-and-users-dev-ssh"
+  },
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "development"
+  },
+  {
+    "ParameterKey": "AppName",
+    "ParameterValue": "venture-connect"
+  },
+  {
+    "ParameterKey": "ContainerImage",
+    "ParameterValue": "888577037764.dkr.ecr.us-east-1.amazonaws.com/organizations-and-users:latest"
+  },
+  {
+    "ParameterKey": "ExistingApiGatewayId",
+    "ParameterValue": "aix1veimaa"
+  },
+  {
+    "ParameterKey": "ApiGatewayStage",
+    "ParameterValue": "development"
+  },
+  {
+    "ParameterKey": "OrganizationsRoutePrefix",
+    "ParameterValue": "/api/v1/organizations"
+  },
+  {
+    "ParameterKey": "UsersRoutePrefix",
+    "ParameterValue": "/api/v1/users"
+  },
+  {
+    "ParameterKey": "ExistingECSSecurityGroupId",
+    "ParameterValue": "sg-06021990a19fac23e"
+  },
+  {
+    "ParameterKey": "ExistingVPCLinkSecurityGroupId",
+    "ParameterValue": "sg-05176fd3afef4cc62"
+  },
+  {
+    "ParameterKey": "ExistingECSTaskExecutionRoleArn",
+    "ParameterValue": "arn:aws:iam::888577037764:role/ecsTaskExecutionRole-dev"
+  },
+  {
+    "ParameterKey": "ExistingECSTaskRoleArn",
+    "ParameterValue": "arn:aws:iam::888577037764:role/ecsAppTaskRole-dev"
+  },
+  {
+    "ParameterKey": "ExistingECSInstanceRoleArn",
+    "ParameterValue": "arn:aws:iam::888577037764:role/organizations-and-users-ecs-role"
+  },
+  {
+    "ParameterKey": "SupabaseUrl",
+    "ParameterValue": "https://isxcxjajsqqmtrijshoj.supabase.co"
+  },
+  {
+    "ParameterKey": "SupabaseKeySecretArn",
+    "ParameterValue": "arn:aws:secretsmanager:us-east-1:888577037764:secret:Dev/Supabase/API-Key-j3yipF"
+  },
+  {
+    "ParameterKey": "DbSecretName",
+    "ParameterValue": "arn:aws:secretsmanager:us-east-1:888577037764:secret:Postgres/Credentials/Dev-z6fDkp"
+  },
+  {
+    "ParameterKey": "BucketName",
+    "ParameterValue": "venture-capital-development"
+  },
+  {
+    "ParameterKey": "SupabaseSecretName",
+    "ParameterValue": "arn:aws:secretsmanager:us-east-1:888577037764:secret:Dev/Supabase/API-Key-j3yipF"
+  },
+  {
+    "ParameterKey": "DefaultRedirectUrl",
+    "ParameterValue": "https://app.venture-connect.com"
+  }
+] 

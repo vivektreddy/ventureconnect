@@ -1,0 +1,669 @@
+name: Build and Deploy Backend Multi-Environment
+
+# This workflow runs on every push OR can be triggered manually and builds/pushes Docker images 
+# for Lambda functions and ECS services using the matrix defined in dispatch-matrix.json. 
+# Environment is derived from the branch: non-main -> development, main -> staging. 
+# AWS Account ID is pulled from repository variables.
+#
+# Manual Dispatch:
+# - Specify services as comma or newline-separated filter names (e.g., "create_deal_card, create_deal_flow_stage")
+# - Use "common" to build common-lambda-base and ALL services
+# - Use "all" to build all services
+# - Leave empty to skip all builds (useful for testing)
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+    inputs:
+      services:
+        description: |
+          Services to build (comma or newline separated filter names). 
+          Use "common" to build common-lambda-base and ALL services.
+          Use "all" to build all services.
+          Available: common, create_deal_card_fieldset, get_deal_card_fieldset, update_deal_card_fieldset, 
+          delete_deal_card_fieldset, create_deal_card, get_deal_card, delete_deal_card, populate_deal_pipeline, 
+          create_file_record, initiate_upload_file, initiate_create_file_preview, validate_inbound_email, 
+          determine_email_actions, get_deal_flow_stage, create_deal_flow_stage, update_deal_flow_stage, 
+          delete_deal_flow_stage, ecs_organizations
+        required: false
+        type: string
+        default: ''
+
+jobs:
+  changes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      common: ${{ steps.filter.outputs.common }}
+      create_deal_card_fieldset: ${{ steps.filter.outputs.create_deal_card_fieldset }}
+      get_deal_card_fieldset: ${{ steps.filter.outputs.get_deal_card_fieldset }}
+      update_deal_card_fieldset: ${{ steps.filter.outputs.update_deal_card_fieldset }}
+      delete_deal_card_fieldset: ${{ steps.filter.outputs.delete_deal_card_fieldset }}
+      create_deal_card: ${{ steps.filter.outputs.create_deal_card }}
+      get_deal_card: ${{ steps.filter.outputs.get_deal_card }}
+      delete_deal_card: ${{ steps.filter.outputs.delete_deal_card }}
+      populate_deal_pipeline: ${{ steps.filter.outputs.populate_deal_pipeline }}
+      create_file_record: ${{ steps.filter.outputs.create_file_record }}
+      initiate_upload_file: ${{ steps.filter.outputs.initiate_upload_file }}
+      initiate_create_file_preview: ${{ steps.filter.outputs.initiate_create_file_preview }}
+      validate_inbound_email: ${{ steps.filter.outputs.validate_inbound_email }}
+      determine_email_actions: ${{ steps.filter.outputs.determine_email_actions }}
+      get_deal_flow_stage: ${{ steps.filter.outputs.get_deal_flow_stage }}
+      create_deal_flow_stage: ${{ steps.filter.outputs.create_deal_flow_stage }}
+      update_deal_flow_stage: ${{ steps.filter.outputs.update_deal_flow_stage }}
+      delete_deal_flow_stage: ${{ steps.filter.outputs.delete_deal_flow_stage }}
+      ecs_organizations: ${{ steps.filter.outputs.ecs_organizations }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            common:
+              - 'src/common/Dockerfile'
+              - 'src/common/requirements.txt'
+              - 'src/common/dataservices/**'
+              - 'src/common/models/**'
+              - 'src/common/storage/**'
+              - 'src/common/utils/**'
+            create_deal_card_fieldset:
+              - 'src/lambdas/fieldsets/create-deal-card-fieldset/**'
+            get_deal_card_fieldset:
+              - 'src/lambdas/fieldsets/get-deal-card-fieldset/**'
+            update_deal_card_fieldset:
+              - 'src/lambdas/fieldsets/update-deal-card-fieldset/**'
+            delete_deal_card_fieldset:
+              - 'src/lambdas/fieldsets/delete-deal-card-fieldset/lambda_function.py'
+              - 'src/lambdas/fieldsets/delete-deal-card-fieldset/Dockerfile'
+            create_deal_card:
+              - 'src/lambdas/deal-cards/create-deal-card/lambda_function.py'
+              - 'src/lambdas/deal-cards/create-deal-card/Dockerfile'
+            get_deal_card:
+              - 'src/lambdas/deal-cards/get-deal-card/lambda_function.py'
+              - 'src/lambdas/deal-cards/get-deal-card/Dockerfile'
+            delete_deal_card:
+              - 'src/lambdas/deal-cards/delete-deal-card/lambda_function.py'
+              - 'src/lambdas/deal-cards/delete-deal-card/Dockerfile'
+            populate_deal_pipeline:
+              - 'src/lambdas/populate-deal-pipeline/lambda_function.py'
+              - 'src/lambdas/populate-deal-pipeline/Dockerfile'
+            create_file_record:
+              - 'src/lambdas/files/create-file-record/lambda_function.py'
+              - 'src/lambdas/files/create-file-record/Dockerfile'
+            initiate_upload_file:
+              - 'src/lambdas/files/initiate-upload-file/lambda_function.py'
+              - 'src/lambdas/files/initiate-upload-file/Dockerfile'
+            initiate_create_file_preview:
+              - 'src/lambdas/files/initiate-create-file-preview/lambda_function.py'
+              - 'src/lambdas/files/initiate-create-file-preview/Dockerfile'
+              - 'src/lambdas/files/initiate-create-file-preview/requirements.txt'
+            validate_inbound_email:
+              - 'src/lambdas/emails/validate-inbound-email/lambda_function.py'
+              - 'src/lambdas/emails/validate-inbound-email/Dockerfile'
+            determine_email_actions:
+              - 'src/lambdas/emails/determine-email-actions/lambda_function.py'
+              - 'src/lambdas/emails/determine-email-actions/Dockerfile'
+            setup_organization_proxy:
+              - 'src/lambdas/organizations/setup-organization-proxy/lambda_function.py'
+              - 'src/lambdas/organizations/setup-organization-proxy/Dockerfile'
+            ecs_organizations:
+              - 'src/ecs/orgs-and-users/**'
+              - 'src/ecs/orgs-and-users/Dockerfile'
+            get_deal_flow_stage:
+              - 'src/lambdas/deal-flow-stages/get/lambda_function.py'
+              - 'src/lambdas/deal-flow-stages/get/Dockerfile'
+            create_deal_flow_stage:
+              - 'src/lambdas/deal-flow-stages/create/lambda_function.py'
+              - 'src/lambdas/deal-flow-stages/create/Dockerfile'
+            update_deal_flow_stage:
+              - 'src/lambdas/deal-flow-stages/update/lambda_function.py'
+              - 'src/lambdas/deal-flow-stages/update/Dockerfile'
+            delete_deal_flow_stage:
+              - 'src/lambdas/deal-flow-stages/delete/**'
+
+  manual-selections:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      common: ${{ steps.compute.outputs.common }}
+      create_deal_card_fieldset: ${{ steps.compute.outputs.create_deal_card_fieldset }}
+      get_deal_card_fieldset: ${{ steps.compute.outputs.get_deal_card_fieldset }}
+      update_deal_card_fieldset: ${{ steps.compute.outputs.update_deal_card_fieldset }}
+      delete_deal_card_fieldset: ${{ steps.compute.outputs.delete_deal_card_fieldset }}
+      create_deal_card: ${{ steps.compute.outputs.create_deal_card }}
+      get_deal_card: ${{ steps.compute.outputs.get_deal_card }}
+      delete_deal_card: ${{ steps.compute.outputs.delete_deal_card }}
+      populate_deal_pipeline: ${{ steps.compute.outputs.populate_deal_pipeline }}
+      create_file_record: ${{ steps.compute.outputs.create_file_record }}
+      initiate_upload_file: ${{ steps.compute.outputs.initiate_upload_file }}
+      initiate_create_file_preview: ${{ steps.compute.outputs.initiate_create_file_preview }}
+      validate_inbound_email: ${{ steps.compute.outputs.validate_inbound_email }}
+      determine_email_actions: ${{ steps.compute.outputs.determine_email_actions }}
+      get_deal_flow_stage: ${{ steps.compute.outputs.get_deal_flow_stage }}
+      create_deal_flow_stage: ${{ steps.compute.outputs.create_deal_flow_stage }}
+      update_deal_flow_stage: ${{ steps.compute.outputs.update_deal_flow_stage }}
+      delete_deal_flow_stage: ${{ steps.compute.outputs.delete_deal_flow_stage }}
+      ecs_organizations: ${{ steps.compute.outputs.ecs_organizations }}
+    steps:
+      - name: Parse and compute build selections
+        id: compute
+        run: |
+          set -euo pipefail
+          
+          SERVICES_INPUT='${{ inputs.services }}'
+          
+          # Normalize to comma-separated, lowercase, no spaces
+          SERVICES=$(printf '%s' "$SERVICES_INPUT" | tr '\n' ',' | tr '[:upper:]' '[:lower:]' | tr -s ' ' | tr -d ' ' | sed 's/,,*/,/g' | sed 's/^,//; s/,$//')
+          
+          echo "Requested services: $SERVICES"
+          
+          # Initialize all to false
+          echo "common=false" >> $GITHUB_OUTPUT
+          echo "create_deal_card_fieldset=false" >> $GITHUB_OUTPUT
+          echo "get_deal_card_fieldset=false" >> $GITHUB_OUTPUT
+          echo "update_deal_card_fieldset=false" >> $GITHUB_OUTPUT
+          echo "delete_deal_card_fieldset=false" >> $GITHUB_OUTPUT
+          echo "create_deal_card=false" >> $GITHUB_OUTPUT
+          echo "get_deal_card=false" >> $GITHUB_OUTPUT
+          echo "delete_deal_card=false" >> $GITHUB_OUTPUT
+          echo "populate_deal_pipeline=false" >> $GITHUB_OUTPUT
+          echo "create_file_record=false" >> $GITHUB_OUTPUT
+          echo "initiate_upload_file=false" >> $GITHUB_OUTPUT
+          echo "initiate_create_file_preview=false" >> $GITHUB_OUTPUT
+          echo "validate_inbound_email=false" >> $GITHUB_OUTPUT
+          echo "determine_email_actions=false" >> $GITHUB_OUTPUT
+          echo "get_deal_flow_stage=false" >> $GITHUB_OUTPUT
+          echo "create_deal_flow_stage=false" >> $GITHUB_OUTPUT
+          echo "update_deal_flow_stage=false" >> $GITHUB_OUTPUT
+          echo "delete_deal_flow_stage=false" >> $GITHUB_OUTPUT
+          echo "ecs_organizations=false" >> $GITHUB_OUTPUT
+          
+          # Check if "common" or "all" is in the list - if so, build everything
+          if echo "$SERVICES" | grep -qE '(^|,)(common|all)(,|$)'; then
+            echo "Building all services (common or all specified)"
+            echo "common=true" >> $GITHUB_OUTPUT
+            echo "create_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            echo "get_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            echo "update_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            echo "delete_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            echo "create_deal_card=true" >> $GITHUB_OUTPUT
+            echo "get_deal_card=true" >> $GITHUB_OUTPUT
+            echo "delete_deal_card=true" >> $GITHUB_OUTPUT
+            echo "populate_deal_pipeline=true" >> $GITHUB_OUTPUT
+            echo "create_file_record=true" >> $GITHUB_OUTPUT
+            echo "initiate_upload_file=true" >> $GITHUB_OUTPUT
+            echo "initiate_create_file_preview=true" >> $GITHUB_OUTPUT
+            echo "validate_inbound_email=true" >> $GITHUB_OUTPUT
+            echo "determine_email_actions=true" >> $GITHUB_OUTPUT
+            echo "get_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            echo "create_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            echo "update_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            echo "delete_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            echo "ecs_organizations=true" >> $GITHUB_OUTPUT
+          else
+            # Check each service individually using grep to avoid subshell
+            [[ "$SERVICES" =~ (^|,)create_deal_card_fieldset(,|$) ]] && echo "create_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)get_deal_card_fieldset(,|$) ]] && echo "get_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)update_deal_card_fieldset(,|$) ]] && echo "update_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)delete_deal_card_fieldset(,|$) ]] && echo "delete_deal_card_fieldset=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)create_deal_card(,|$) ]] && echo "create_deal_card=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)get_deal_card(,|$) ]] && echo "get_deal_card=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)delete_deal_card(,|$) ]] && echo "delete_deal_card=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)populate_deal_pipeline(,|$) ]] && echo "populate_deal_pipeline=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)create_file_record(,|$) ]] && echo "create_file_record=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)initiate_upload_file(,|$) ]] && echo "initiate_upload_file=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)initiate_create_file_preview(,|$) ]] && echo "initiate_create_file_preview=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)validate_inbound_email(,|$) ]] && echo "validate_inbound_email=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)determine_email_actions(,|$) ]] && echo "determine_email_actions=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)get_deal_flow_stage(,|$) ]] && echo "get_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)create_deal_flow_stage(,|$) ]] && echo "create_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)update_deal_flow_stage(,|$) ]] && echo "update_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)delete_deal_flow_stage(,|$) ]] && echo "delete_deal_flow_stage=true" >> $GITHUB_OUTPUT
+            [[ "$SERVICES" =~ (^|,)ecs_organizations(,|$) ]] && echo "ecs_organizations=true" >> $GITHUB_OUTPUT
+          fi
+
+  prepare-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      lambda_matrix: ${{ steps.set-matrix.outputs.lambda_matrix }}
+      ecs_matrix: ${{ steps.set-matrix.outputs.ecs_matrix }}
+      lambda_count: ${{ steps.set-matrix.outputs.lambda_count }}
+      ecs_count: ${{ steps.set-matrix.outputs.ecs_count }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build matrix from dispatch-matrix.json
+        id: set-matrix
+        run: |
+          set -euo pipefail
+          MATRIX_FILE=".github/workflows/dispatch-matrix.json"
+          if [ ! -f "$MATRIX_FILE" ]; then
+            echo "Matrix file not found: $MATRIX_FILE" >&2
+            exit 1
+          fi
+
+          LAMBDA_INCLUDE=$(jq -c '.include | map(select(.kind == "lambda"))' "$MATRIX_FILE")
+          ECS_INCLUDE=$(jq -c '.include | map(select(.kind == "ecs"))' "$MATRIX_FILE")
+
+          echo "lambda_matrix={\"include\":$LAMBDA_INCLUDE}" >> "$GITHUB_OUTPUT"
+          echo "ecs_matrix={\"include\":$ECS_INCLUDE}" >> "$GITHUB_OUTPUT"
+          echo "lambda_count=$(echo "$LAMBDA_INCLUDE" | jq -r 'length')" >> "$GITHUB_OUTPUT"
+          echo "ecs_count=$(echo "$ECS_INCLUDE" | jq -r 'length')" >> "$GITHUB_OUTPUT"
+
+  build-common-lambda-base:
+    needs: [changes, manual-selections]
+    if: always() && !cancelled() && (needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Compute environment for job
+        run: |
+          set -euo pipefail
+          BRANCH="${{ github.ref_name }}"
+          BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c '[:alnum:]' '-' | sed 's/--*/-/g' | sed 's/^-//; s/-$//')
+          if [ "$BRANCH" = "main" ]; then
+            IS_DEV="false"
+            ENVIRONMENT="staging"
+          else
+            IS_DEV="true"
+            ENVIRONMENT="development"
+          fi
+          echo "BRANCH_SAFE=$BRANCH_SAFE" >> "$GITHUB_ENV"
+          echo "IS_DEV_ACCOUNT=$IS_DEV" >> "$GITHUB_ENV"
+          echo "DEV_LATEST_TAG=vc-dev-$BRANCH_SAFE-latest" >> "$GITHUB_ENV"
+          echo "ENVIRONMENT=$ENVIRONMENT" >> "$GITHUB_ENV"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ github.ref_name == 'main' && format('arn:aws:iam::{0}:role/vc-github-oidc-role', secrets.CDK_STAGING_ACCOUNT) || format('arn:aws:iam::{0}:role/vc-github-oidc-role', secrets.CDK_DEVELOPMENT_ACCOUNT) }}
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Generate tags for common-lambda-base
+        id: common-tags
+        uses: ./.github/actions/generate-image-tags
+        with:
+          image_type: common-base
+          is_dev_account: ${{ env.IS_DEV_ACCOUNT }}
+          branch_safe: ${{ env.BRANCH_SAFE }}
+
+      - name: Build and push common-lambda-base image
+        run: |
+          set -euo pipefail
+
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="common-lambda-base"
+          COMMON_FOLDER="src/common/"
+
+          # Ensure the ECR repository exists
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1 || \
+          aws ecr create-repository --repository-name "$ECR_REPOSITORY"
+
+          echo "Building common-lambda-base Docker image"
+          docker build \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.commit_tag }}" \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.latest_tag }}" \
+            ${{ steps.common-tags.outputs.dev_latest_tag && format('-t {0}/{1}:{2}', steps.login-ecr.outputs.registry, 'common-lambda-base', steps.common-tags.outputs.dev_latest_tag) || '' }} \
+            "$COMMON_FOLDER"
+
+          echo "Pushing Docker images to ECR"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.commit_tag }}"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.latest_tag }}"
+          if [ -n "${{ steps.common-tags.outputs.dev_latest_tag }}" ]; then
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.common-tags.outputs.dev_latest_tag }}"
+          fi
+
+  build-and-push-lambdas:
+    needs: [prepare-matrix, changes, manual-selections, build-common-lambda-base]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJson(needs.prepare-matrix.outputs.lambda_matrix) }}
+      fail-fast: false
+    if: ${{ always() && !cancelled() && needs.prepare-matrix.outputs.lambda_count != '0' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        uses: actions/checkout@v4
+
+      - name: Compute environment for job
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        run: |
+          set -euo pipefail
+          BRANCH="${{ github.ref_name }}"
+          BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c '[:alnum:]' '-' | sed 's/--*/-/g' | sed 's/^-//; s/-$//')
+          if [ "$BRANCH" = "main" ]; then
+            IS_DEV="false"
+            ENVIRONMENT="staging"
+          else
+            IS_DEV="true"
+            ENVIRONMENT="development"
+          fi
+          echo "BRANCH_SAFE=$BRANCH_SAFE" >> "$GITHUB_ENV"
+          echo "IS_DEV_ACCOUNT=$IS_DEV" >> "$GITHUB_ENV"
+          echo "DEV_LATEST_TAG=vc-dev-$BRANCH_SAFE-latest" >> "$GITHUB_ENV"
+          echo "ENVIRONMENT=$ENVIRONMENT" >> "$GITHUB_ENV"
+
+      - name: Configure AWS credentials
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ github.ref_name == 'main' && format('arn:aws:iam::{0}:role/vc-github-oidc-role', secrets.CDK_STAGING_ACCOUNT) || format('arn:aws:iam::{0}:role/vc-github-oidc-role', secrets.CDK_DEVELOPMENT_ACCOUNT) }}
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Generate tags for Lambda
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        id: lambda-tags
+        uses: ./.github/actions/generate-image-tags
+        with:
+          image_type: lambda
+          is_dev_account: ${{ env.IS_DEV_ACCOUNT }}
+          branch_safe: ${{ env.BRANCH_SAFE }}
+          image_name: ${{ matrix.name }}
+
+      - name: Build and push Lambda Docker image
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        run: |
+          set -euo pipefail
+
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="${{ matrix.repo }}"
+          LAMBDA_FOLDER="${{ matrix.folder }}"
+          BRANCH_SAFE="${BRANCH_SAFE}"
+
+          # In development, optionally use an environment-unique ECR repo if it exists
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            CANDIDATE_REPO="vc-dev-${BRANCH_SAFE}-${ECR_REPOSITORY}"
+            if aws ecr describe-repositories --repository-names "$CANDIDATE_REPO" >/dev/null 2>&1; then
+              echo "Using environment-specific ECR repository: $CANDIDATE_REPO"
+              ECR_REPOSITORY="$CANDIDATE_REPO"
+            else
+              echo "Environment-specific ECR repository not found; using shared repo: $ECR_REPOSITORY"
+            fi
+          fi
+
+          # Skip if the ECR repository does not exist
+          if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            echo "ECR repository $ECR_REPOSITORY not found. Skipping Lambda build for $LAMBDA_FOLDER."
+            exit 0
+          fi
+
+          if [ -f "${LAMBDA_FOLDER}Dockerfile" ]; then
+            COMMON_IMAGE="${{ steps.login-ecr.outputs.registry }}/common-lambda-base:${{ steps.lambda-tags.outputs.common_tag }}"
+
+            echo "Building Docker image for ${LAMBDA_FOLDER} -> ${ECR_REPOSITORY}"
+            
+            # Build command with base tags
+            BUILD_CMD="docker build --build-arg COMMON_BASE_IMAGE=${COMMON_IMAGE} -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.commit_tag }} -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.latest_tag }}"
+            
+            # Conditionally add dev_latest_tag if present
+            if [ -n "${{ steps.lambda-tags.outputs.dev_latest_tag }}" ]; then
+              BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.dev_latest_tag }}"
+            fi
+            
+            BUILD_CMD="$BUILD_CMD $LAMBDA_FOLDER"
+            
+            echo "Executing: $BUILD_CMD"
+            eval $BUILD_CMD
+
+            echo "Pushing Docker images"
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.commit_tag }}"
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.latest_tag }}"
+            if [ -n "${{ steps.lambda-tags.outputs.dev_latest_tag }}" ]; then
+              docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.lambda-tags.outputs.dev_latest_tag }}"
+            fi
+          else
+            echo "Dockerfile not found at ${LAMBDA_FOLDER} — skipping"
+          fi
+
+      - name: Update Lambda function to new image
+        if: ${{ needs.changes.outputs[matrix.filter] == 'true' || needs.manual-selections.outputs[matrix.filter] == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        run: |
+          set -euo pipefail
+
+          # Derive deployable Lambda function name per environment rules
+          RAW_NAME="${{ matrix.name }}"
+          SANITIZED_NAME=$(printf '%s' "$RAW_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]//g')
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            CANDIDATE_NAME="vc-dev-${BRANCH_SAFE}-${SANITIZED_NAME}"
+          else
+            CANDIDATE_NAME="vc-staging-${SANITIZED_NAME}"
+          fi
+          # Truncate to Lambda name limit (64)
+          DEPLOY_FUNCTION_NAME=$(printf '%.64s' "$CANDIDATE_NAME")
+
+          # Resolve target ECR repository, honoring env-specific repos in dev
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="${{ matrix.repo }}"
+          BRANCH_SAFE="${BRANCH_SAFE}"
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            CANDIDATE_REPO="vc-dev-${BRANCH_SAFE}-${ECR_REPOSITORY}"
+            if aws ecr describe-repositories --repository-names "$CANDIDATE_REPO" >/dev/null 2>&1; then
+              ECR_REPOSITORY="$CANDIDATE_REPO"
+            fi
+          fi
+
+          # Determine image tag for environment using composite action outputs
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            IMAGE_TAG="${{ steps.lambda-tags.outputs.dev_latest_tag }}"
+          else
+            IMAGE_TAG="${{ steps.lambda-tags.outputs.latest_tag }}"
+          fi
+
+          # Skip if repo does not exist (nothing to deploy)
+          if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            echo "Target ECR repository $ECR_REPOSITORY not found. Skipping Lambda update."
+            exit 0
+          fi
+
+          IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          LAMBDA_NAME="$DEPLOY_FUNCTION_NAME"
+
+          echo "Updating Lambda function $LAMBDA_NAME to image $IMAGE_URI"
+          aws lambda update-function-code \
+            --function-name "$LAMBDA_NAME" \
+            --image-uri "$IMAGE_URI"
+          aws lambda wait function-updated --function-name "$LAMBDA_NAME"
+
+  build-and-push-ecs:
+    needs: [prepare-matrix, changes, manual-selections, build-common-lambda-base]
+    if: ${{ always() && !cancelled() && needs.prepare-matrix.outputs.ecs_count != '0' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: ${{ fromJson(needs.prepare-matrix.outputs.ecs_matrix) }}
+      fail-fast: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        uses: actions/checkout@v4
+
+      - name: Compute environment for job
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        run: |
+          set -euo pipefail
+          BRANCH="${{ github.ref_name }}"
+          BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c '[:alnum:]' '-' | sed 's/--*/-/g' | sed 's/^-//; s/-$//')
+          if [ "$BRANCH" = "main" ]; then
+            IS_DEV="false"
+            ENVIRONMENT="staging"
+          else
+            IS_DEV="true"
+            ENVIRONMENT="development"
+          fi
+          echo "BRANCH_SAFE=$BRANCH_SAFE" >> "$GITHUB_ENV"
+          echo "IS_DEV_ACCOUNT=$IS_DEV" >> "$GITHUB_ENV"
+          echo "DEV_LATEST_TAG=vc-dev-$BRANCH_SAFE-latest" >> "$GITHUB_ENV"
+          echo "ENVIRONMENT=$ENVIRONMENT" >> "$GITHUB_ENV"
+
+      - name: Configure AWS credentials
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ github.ref_name == 'main' && format('arn:aws:iam::{0}:role/vc-github-oidc-role', secrets.CDK_STAGING_ACCOUNT) || format('arn:aws:iam::{0}:role/vc-github-oidc-role', secrets.CDK_DEVELOPMENT_ACCOUNT) }}
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Generate tags for ECS
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        id: ecs-tags
+        uses: ./.github/actions/generate-image-tags
+        with:
+          image_type: ecs
+          is_dev_account: ${{ env.IS_DEV_ACCOUNT }}
+          branch_safe: ${{ env.BRANCH_SAFE }}
+          image_name: ${{ matrix.tag_prefix || matrix.name || 'service' }}
+
+      - name: Build and push ECS Docker image
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        run: |
+          set -euo pipefail
+
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="${{ matrix.repo }}"
+          ECS_FOLDER="${{ matrix.folder }}"
+          BRANCH_SAFE="${BRANCH_SAFE}"
+
+          # In development, optionally use an environment-unique ECR repo if it exists
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            CANDIDATE_REPO="vc-dev-${BRANCH_SAFE}-${ECR_REPOSITORY}"
+            if aws ecr describe-repositories --repository-names "$CANDIDATE_REPO" >/dev/null 2>&1; then
+              echo "Using environment-specific ECR repository: $CANDIDATE_REPO"
+              ECR_REPOSITORY="$CANDIDATE_REPO"
+            else
+              echo "Environment-specific ECR repository not found; using shared repo: $ECR_REPOSITORY"
+            fi
+          fi
+
+          # Skip if the selected ECR repository does not exist
+          if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            echo "ECR repository $ECR_REPOSITORY not found. Skipping ECS build for $ECS_FOLDER."
+            exit 0
+          fi
+
+          # Vendor common code for ECS Docker build
+          mkdir -p "$ECS_FOLDER/vc"
+          cp -r src/common/models "$ECS_FOLDER/vc/"
+          cp -r src/common/storage "$ECS_FOLDER/vc/"
+          cp -r src/common/dataservices "$ECS_FOLDER/vc/"
+          cp -r src/common/utils "$ECS_FOLDER/vc/"
+          cp src/common/requirements.txt "$ECS_FOLDER/vc/"
+          touch "$ECS_FOLDER/vc/__init__.py"
+
+          echo "Building ECS Docker image"
+          
+          # Build command with base tags
+          BUILD_CMD="docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.commit_tag }}"
+          
+          # Conditionally add latest_tag if present
+          if [ -n "${{ steps.ecs-tags.outputs.latest_tag }}" ]; then
+            BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.latest_tag }}"
+          fi
+          
+          BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.env_latest_tag }}"
+          
+          # Conditionally add dev_latest_tag if present
+          if [ -n "${{ steps.ecs-tags.outputs.dev_latest_tag }}" ]; then
+            BUILD_CMD="$BUILD_CMD -t $ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.dev_latest_tag }}"
+          fi
+          
+          BUILD_CMD="$BUILD_CMD $ECS_FOLDER"
+          
+          echo "Executing: $BUILD_CMD"
+          eval $BUILD_CMD
+
+          echo "Pushing ECS Docker images to ECR"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.commit_tag }}"
+          if [ -n "${{ steps.ecs-tags.outputs.latest_tag }}" ]; then
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.latest_tag }}"
+          fi
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.env_latest_tag }}"
+          if [ -n "${{ steps.ecs-tags.outputs.dev_latest_tag }}" ]; then
+            docker push "$ECR_REGISTRY/$ECR_REPOSITORY:${{ steps.ecs-tags.outputs.dev_latest_tag }}"
+          fi
+
+          # Clean up vendored code
+          rm -rf "$ECS_FOLDER/vc"
+
+      - name: Update ECS service to new image (optional)
+        if: ${{ needs.changes.outputs.ecs_organizations == 'true' || needs.manual-selections.outputs.ecs_organizations == 'true' || needs.changes.outputs.common == 'true' || needs.manual-selections.outputs.common == 'true' }}
+        run: |
+          set -euo pipefail
+
+          # Compute ECS cluster and service names per rules
+          RAW_SERVICE_NAME="${{ matrix.name || matrix.tag_prefix || 'service' }}"
+          SANITIZED_SERVICE=$(printf '%s' "$RAW_SERVICE_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]//g')
+          if [ -z "$SANITIZED_SERVICE" ]; then SANITIZED_SERVICE="service"; fi
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            CALC_CLUSTER="vc-dev-${BRANCH_SAFE}-cluster"
+            CALC_SERVICE="vc-dev-${BRANCH_SAFE}-${SANITIZED_SERVICE}-service"
+          else
+            CALC_CLUSTER="vc-${ENVIRONMENT}-cluster"
+            CALC_SERVICE="vc-${ENVIRONMENT}-${SANITIZED_SERVICE}-service"
+          fi
+          # Truncate to 255 characters
+          ECS_CLUSTER=$(printf '%.255s' "$CALC_CLUSTER")
+          ECS_SERVICE=$(printf '%.255s' "$CALC_SERVICE")
+          echo "Using ECS cluster: $ECS_CLUSTER"
+          echo "Using ECS service: $ECS_SERVICE"
+
+          ECR_REGISTRY=${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY="${{ matrix.repo }}"
+          BRANCH_SAFE="${BRANCH_SAFE}"
+
+          # Honor environment-unique repo in dev if it exists
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            CANDIDATE_REPO="vc-dev-${BRANCH_SAFE}-${ECR_REPOSITORY}"
+            if aws ecr describe-repositories --repository-names "$CANDIDATE_REPO" >/dev/null 2>&1; then
+              ECR_REPOSITORY="$CANDIDATE_REPO"
+            fi
+          fi
+
+          # Determine tag to deploy using composite action outputs
+          if [ "${IS_DEV_ACCOUNT}" = "true" ]; then
+            IMAGE_TAG="${{ steps.ecs-tags.outputs.dev_latest_tag }}"
+          else
+            IMAGE_TAG="${{ steps.ecs-tags.outputs.latest_tag }}"
+          fi
+
+          # Ensure the repo exists
+          if ! aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+            echo "Target ECR repository $ECR_REPOSITORY not found. Skipping ECS update."
+            exit 0
+          fi
+
+          IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          echo "Updating ECS service $ECS_SERVICE in cluster $ECS_CLUSTER to image $IMAGE_URI"
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --force-new-deployment \
+            --output json | cat

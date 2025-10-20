@@ -1,0 +1,548 @@
+networks:
+  lambda-network:
+    driver: bridge
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: vc-postgres
+    environment:
+      POSTGRES_USER: vcgress_test
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./setup.sql:/docker-entrypoint-initdb.d/01-init.sql
+    networks:
+      - lambda-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vcgress_test -d venture_connect"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # deal-cards-create-deal-card lambda
+  vc-lambda-deal-cards-create-deal-card:
+    image: vc-lambda-deal-cards-create-deal-card:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9001:8080"
+
+  # deal-cards-delete-deal-card lambda
+  vc-lambda-deal-cards-delete-deal-card:
+    image: vc-lambda-deal-cards-delete-deal-card:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9002:8080"
+
+  # deal-cards-get-deal-card lambda
+  vc-lambda-deal-cards-get-deal-card:
+    image: vc-lambda-deal-cards-get-deal-card:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9003:8080"
+
+  # deal-flow-stages-create lambda
+  vc-lambda-deal-flow-stages-create:
+    image: vc-lambda-deal-flow-stages-create:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9004:8080"
+
+  # deal-flow-stages-delete lambda
+  vc-lambda-deal-flow-stages-delete:
+    image: vc-lambda-deal-flow-stages-delete:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9005:8080"
+
+  # deal-flow-stages-get lambda
+  vc-lambda-deal-flow-stages-get:
+    image: vc-lambda-deal-flow-stages-get:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9006:8080"
+
+  # deal-flow-stages-update lambda
+  vc-lambda-deal-flow-stages-update:
+    image: vc-lambda-deal-flow-stages-update:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9007:8080"
+
+  # emails-determine-email-actions lambda
+  vc-lambda-emails-determine-email-actions:
+    image: vc-lambda-emails-determine-email-actions:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9008:8080"
+
+  # emails-validate-inbound-email lambda
+  vc-lambda-emails-validate-inbound-email:
+    image: vc-lambda-emails-validate-inbound-email:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9009:8080"
+
+  # fieldsets-create-deal-card-fieldset lambda
+  vc-lambda-fieldsets-create-deal-card-fieldset:
+    image: vc-lambda-fieldsets-create-deal-card-fieldset:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9010:8080"
+
+  # fieldsets-delete-deal-card-fieldset lambda
+  vc-lambda-fieldsets-delete-deal-card-fieldset:
+    image: vc-lambda-fieldsets-delete-deal-card-fieldset:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9011:8080"
+
+  # fieldsets-get-deal-card-fieldset lambda
+  vc-lambda-fieldsets-get-deal-card-fieldset:
+    image: vc-lambda-fieldsets-get-deal-card-fieldset:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9012:8080"
+
+  # fieldsets-modify-deal-card-fieldset lambda
+  vc-lambda-fieldsets-modify-deal-card-fieldset:
+    image: vc-lambda-fieldsets-modify-deal-card-fieldset:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9013:8080"
+
+  # files-create-file-record lambda
+  vc-lambda-files-create-file-record:
+    image: vc-lambda-files-create-file-record:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9014:8080"
+
+  # files-delete lambda
+  vc-lambda-files-delete:
+    image: vc-lambda-files-delete:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9015:8080"
+
+  # files-initiate-create-file-preview lambda
+  vc-lambda-files-initiate-create-file-preview:
+    image: vc-lambda-files-initiate-create-file-preview:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9016:8080"
+
+  # files-initiate-download-file lambda
+  vc-lambda-files-initiate-download-file:
+    image: vc-lambda-files-initiate-download-file:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9017:8080"
+
+  # files-initiate-upload-file lambda
+  vc-lambda-files-initiate-upload-file:
+    image: vc-lambda-files-initiate-upload-file:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9018:8080"
+
+  # files-show-preview lambda
+  vc-lambda-files-show-preview:
+    image: vc-lambda-files-show-preview:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9019:8080"
+
+  # populate-deal-pipeline lambda
+  vc-lambda-populate-deal-pipeline:
+    image: vc-lambda-populate-deal-pipeline:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9020:8080"
+
+  # setup-organization lambda
+  vc-lambda-setup-organization:
+    image: vc-lambda-setup-organization:latest
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: vcgress_test
+      DB_PASSWORD: password
+      DB_NAME: venture_connect
+      BUCKET_NAME: venture-capital-development
+      AWS_LAMBDA_FUNCTION_TIMEOUT: 30
+      AWS_LAMBDA_FUNCTION_MEMORY_SIZE: 256
+      DISABLE_FRONTEGG: true
+      AWS_REGION: us-east-1
+      # AWS credentials (from environment or credentials file)
+      AWS_ACCESS_KEY_ID: dummy-access-key
+      AWS_SECRET_ACCESS_KEY: dummy-secret-key
+    networks:
+      - lambda-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "9021:8080"

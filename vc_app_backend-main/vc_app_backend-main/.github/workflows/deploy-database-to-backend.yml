@@ -1,0 +1,109 @@
+name: Deploy database to backend
+
+on:
+  push:
+    branches:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      db_changes: ${{ steps.filter.outputs.db_changes }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check changed paths
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            db_changes:
+              - 'dbs/db.changelog-master.yaml'
+              - 'dbs/sql/**'
+              - 'dbs/changelog/**'
+
+  dispatch:
+    if: ${{ startsWith(github.ref, 'refs/heads/') && needs.changes.outputs.db_changes == 'true' }}
+    runs-on: ubuntu-latest
+    needs: changes
+    steps:
+      - name: Create GitHub App installation token for infra repo
+        id: app_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ vars.INFRA_OWNER }}
+          repositories: ${{ vars.INFRA_REPO }}
+      - name: Dispatch to infrastructure repo (prefer branch, fallback to main)
+        env:
+          INFRA_OWNER: ${{ vars.INFRA_OWNER }}
+          INFRA_REPO: ${{ vars.INFRA_REPO }}
+          INFRA_DB_WORKFLOW_FILE: ${{ vars.INFRA_DB_WORKFLOW_FILE }}
+          TOKEN: ${{ steps.app_token.outputs.token }}
+          AFFECTED_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${INFRA_OWNER:-}" ] || [ -z "${INFRA_REPO:-}" ] || [ -z "${INFRA_DB_WORKFLOW_FILE:-}" ] || [ -z "${TOKEN:-}" ]; then
+            echo "Missing required configuration. Ensure repository variables INFRA_OWNER, INFRA_REPO, INFRA_DB_WORKFLOW_FILE and secret INFRA_REPO_TOKEN are set."
+            exit 1
+          fi
+
+          fallback_branch="main"
+          # URL-encode branch names for API path segments (handle slashes)
+          ENCODED_AFFECTED_BRANCH="${AFFECTED_BRANCH//\//%2F}"
+
+          echo "Checking if branch '${AFFECTED_BRANCH}' exists in ${INFRA_OWNER}/${INFRA_REPO} ..."
+          branch_status=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${INFRA_OWNER}/${INFRA_REPO}/branches/${ENCODED_AFFECTED_BRANCH}")
+
+          if [ "${branch_status}" = "200" ]; then
+            ref="${AFFECTED_BRANCH}"
+            echo "Branch exists in target repo. Using ref='${ref}'."
+          else
+            echo "Branch does not exist in target repo (status=${branch_status}). Falling back to '${fallback_branch}'."
+            ENCODED_FB="${fallback_branch//\//%2F}"
+            fb_status=$(curl -s -o /dev/null -w "%{http_code}" \
+              -H "Authorization: Bearer ${TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${INFRA_OWNER}/${INFRA_REPO}/branches/${ENCODED_FB}")
+            if [ "${fb_status}" != "200" ]; then
+              echo "Fallback branch '${fallback_branch}' not found in ${INFRA_OWNER}/${INFRA_REPO} (status=${fb_status})."
+              exit 1
+            fi
+            ref="${fallback_branch}"
+          fi
+
+          # Compute environment per rule: main => staging, non-main => development
+          if [ "${AFFECTED_BRANCH}" = "main" ]; then
+            ENVIRONMENT="staging"
+          else
+            ENVIRONMENT="development"
+          fi
+
+          # Effective schema ref is the current running branch of this workflow
+          BRANCH_EFFECTIVE="${AFFECTED_BRANCH}"
+
+          echo "Dispatching workflow '${INFRA_DB_WORKFLOW_FILE}' on ref '${ref}' in ${INFRA_OWNER}/${INFRA_REPO} (environment='${ENVIRONMENT}', schema_ref='${BRANCH_EFFECTIVE}') ..."
+          dispatch_status=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${INFRA_OWNER}/${INFRA_REPO}/actions/workflows/${INFRA_DB_WORKFLOW_FILE}/dispatches" \
+            -d "{\"ref\":\"${ref}\",\"inputs\":{\"environment\":\"${ENVIRONMENT}\",\"schema_ref\":\"${BRANCH_EFFECTIVE}\"}}")
+
+          if [ "${dispatch_status}" -ge 200 ] && [ "${dispatch_status}" -lt 300 ]; then
+            echo "Workflow dispatched successfully (HTTP ${dispatch_status})."
+          else
+            echo "Failed to dispatch workflow (HTTP ${dispatch_status}). Check that the workflow file exists on ref '${ref}' and is workflow_dispatch-enabled."
+            exit 1
+          fi
+
+

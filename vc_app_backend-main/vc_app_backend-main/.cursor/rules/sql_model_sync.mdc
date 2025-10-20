@@ -1,0 +1,72 @@
+---
+globs: dbs/sql/*
+alwaysApply: false
+---
+Rule Name: sql_model_sync
+Description: Ensures that SQL schema changes are properly reflected in the ORM models, with different handling for new tables versus modifications/deletions.  Do note that this follows the Liquibase versioning format
+
+Rule Location: .cursor/rules/sql_model_sync.mdc
+
+Rule Type: file_modified
+Rule Path: dbs/sql/*
+
+Rule Actions:
+  - name: analyze_sql_changes
+    description: Analyze the SQL file changes to determine if it's a new table, modification, or deletion
+    steps:
+      - Check for CREATE TABLE statements (new tables)
+      - Check for ALTER TABLE statements (modifications)
+      - Check for DROP TABLE statements (deletions)
+
+  - name: handle_new_table
+    description: Create new ORM model for newly created tables
+    conditions:
+      - When CREATE TABLE is detected
+    steps:
+      - Extract table name and columns from SQL
+      - Create new model file in lambdas/common/models
+      - Define model class with appropriate fields
+      - Add necessary imports and relationships
+      - Do NOT trigger orm_model_consistency rule
+
+  - name: handle_table_changes
+    description: Update or remove existing ORM models for modified/deleted tables
+    conditions:
+      - When ALTER TABLE or DROP TABLE is detected
+    steps:
+      - Update corresponding model file in lambdas/common/models
+      - For modifications: Update field definitions
+      - For deletions: Remove model file
+      - Trigger orm_model_consistency rule
+
+Rule Example:
+  When database/schema.sql is modified:
+  ```sql
+  -- New table case
+  CREATE TABLE new_feature (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(255)
+  );
+  ```
+  Results in new file: lambdas/common/models/new_feature.py
+  ```python
+  from sqlalchemy import Column, Integer, String
+  from lambdas.common.models.base import Base
+
+  class NewFeature(Base):
+      __tablename__ = 'new_feature'
+      id = Column(Integer, primary_key=True)
+      name = Column(String(255))
+  ```
+
+  ```sql
+  -- Modification case
+  ALTER TABLE users ADD COLUMN phone_number VARCHAR(20);
+  ```
+  Results in update to lambdas/common/models/user.py and triggers orm_model_consistency
+
+Rule Notes:
+  - Maintains synchronization between database schema and ORM models
+  - Handles new tables without triggering unnecessary consistency checks
+  - Ensures proper propagation of schema changes to all lambda functions
+  - Prevents orphaned or outdated ORM models

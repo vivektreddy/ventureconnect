@@ -1,0 +1,57 @@
+---
+description: 
+globs: src/common/models/*
+alwaysApply: false
+---
+Rule Name: orm_model_consistency
+Description: Ensures that any modifications to ORM models in src/common/models are properly reflected across all lambda functions and ECS instaces that use these models.
+
+Rule Location: .cursor/rules/orm_model_consistency.mdc
+
+Rule Type: file_modified
+Rule Path: src/common/models/*
+
+Rule Actions:
+  - name: search_model_usage
+    description: Search for all lambdas and ECS that import or reference the modified model
+    steps:
+      - Extract model class name and fields from modified file
+      - Search for direct imports of the model
+      - Search for references to the model class
+      - Search for usage of model fields in queries
+
+  - name: verify_model_consistency
+    description: Verify model usage consistency across lambdas and ECS
+    checks:
+      - Import statements are correct
+      - Model field references match current definition
+      - Query patterns use correct field names
+      - Model relationships are properly maintained
+      - Type hints and annotations are up to date
+
+  - name: fix_inconsistencies
+    description: Fix any found inconsistencies
+    actions:
+      - Update import statements if needed
+      - Correct field references
+      - Update query patterns
+      - Fix relationship definitions
+      - Update type hints
+
+Rule Example:
+  When user.py is modified:
+  ```python
+  # Before
+  from lambdas.common.models.user import User
+  user = User.query.filter_by(email="old_field").first()
+  
+  # After
+  from lambdas.common.models.user import User
+  user = User.query.filter_by(email_address="new_field").first()
+  ```
+
+Rule Notes:
+  - Maintains consistency across the codebase
+  - Prevents runtime errors from model mismatches
+  - Ensures type safety and proper IDE support
+  - Maintains data integrity across lambda functions

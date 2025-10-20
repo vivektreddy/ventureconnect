@@ -1,0 +1,90 @@
+[
+  {
+    "ParameterKey": "VpcId",
+    "ParameterValue": "vpc-xxxxxxxxx"
+  },
+  {
+    "ParameterKey": "PublicSubnetIds", 
+    "ParameterValue": "subnet-zzzzzzzzz,subnet-aaaaaaaaa"
+  },
+  {
+    "ParameterKey": "KeyPairName",
+    "ParameterValue": "your-ec2-key-pair"
+  },
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "development"
+  },
+  {
+    "ParameterKey": "AppName",
+    "ParameterValue": "venture-connect"
+  },
+  {
+    "ParameterKey": "ContainerImage",
+    "ParameterValue": "arn:aws:iam::123456789012:role/your-container-role"
+  },
+  {
+    "ParameterKey": "ExistingApiGatewayId",
+    "ParameterValue": "your-api-gateway-id"
+  },
+  {
+    "ParameterKey": "ApiGatewayStage",
+    "ParameterValue": "development"
+  },
+  {
+    "ParameterKey": "OrganizationsRoutePrefix",
+    "ParameterValue": "/api/v1/organizations"
+  },
+  {
+    "ParameterKey": "UsersRoutePrefix",
+    "ParameterValue": "/api/v1/users"
+  },
+  {
+    "ParameterKey": "ExistingECSSecurityGroupId",
+    "ParameterValue": "sg-xxxxxxxxx"
+  },
+  {
+    "ParameterKey": "ExistingVPCLinkSecurityGroupId",
+    "ParameterValue": "sg-yyyyyyyyy"
+  },
+  {
+    "ParameterKey": "ExistingECSTaskExecutionRoleArn",
+    "ParameterValue": "arn:aws:iam::123456789012:role/your-task-execution-role"
+  },
+  {
+    "ParameterKey": "ExistingECSTaskRoleArn",
+    "ParameterValue": "arn:aws:iam::123456789012:role/your-task-role"
+  },
+  {
+    "ParameterKey": "ExistingECSInstanceRoleArn",
+    "ParameterValue": "arn:aws:iam::123456789012:role/your-instance-role"
+  },
+  {
+    "ParameterKey": "SupabaseUrl",
+    "ParameterValue": "https://project-id.supabase.co"
+  },
+  {
+    "ParameterKey": "SupabaseKeySecretArn",
+    "ParameterValue": "arn:aws:secretsmanager:us-east-1:888577037764:secret:supabase-key-secret-name"
+  },
+  {
+    "ParameterKey": "DbSecretName",
+    "ParameterValue": "Dev/Database/Credentials"
+  },
+  {
+    "ParameterKey": "BucketName",
+    "ParameterValue": "your-s3-bucket-name"
+  },
+  {
+    "ParameterKey": "SupabaseSecretName",
+    "ParameterValue": "Dev/Supabase/API-Key"
+  },
+  {
+    "ParameterKey": "DefaultRedirectUrl",
+    "ParameterValue": "https://app.venture-connect.com"
+  },
+  {
+    "ParameterKey": "Port",
+    "ParameterValue": "8000"
+  }
+] 

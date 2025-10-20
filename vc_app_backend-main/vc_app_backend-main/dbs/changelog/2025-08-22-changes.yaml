@@ -1,0 +1,19 @@
+databaseChangeLog:
+  - changeSet:
+      id: 2025-08-22-extensions-and-functions
+      author: system
+      changes:
+        - sqlFile:
+            path: ../sql/2025-08-22_00-extensions-and-functions.sql
+            relativeToChangelogFile: true
+            splitStatements: false
+            stripComments: false
+  - changeSet:
+      id: 2025-08-22-initial-schema
+      author: system
+      changes:
+        - sqlFile:
+            path: ../sql/2025-08-22_01-initial-schema.sql
+            relativeToChangelogFile: true
+            splitStatements: true
+            stripComments: true

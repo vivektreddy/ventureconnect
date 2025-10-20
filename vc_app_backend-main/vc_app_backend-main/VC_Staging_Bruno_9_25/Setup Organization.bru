@@ -1,0 +1,25 @@
+meta {
+  name: Setup Organization
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{URL}}/v1/organizations/signup
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "companyName": "Jojo Ventures",
+    "entityType": "corporation",
+    "localPart": "jojo-ventures",
+    "firstName": "Jojo",
+    "lastName": "Doe", 
+    "username": "jojo",
+    "email": "jojo@jojoventures.com",
+    "password": "123",
+    "phoneNumber": "+1-555-123-4567"
+  }
+}

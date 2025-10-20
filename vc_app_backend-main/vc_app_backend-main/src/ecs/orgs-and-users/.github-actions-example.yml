@@ -1,0 +1,98 @@
+# Example GitHub Actions workflow for building ECS images
+# This file shows how to copy common modules before building
+
+name: Build and Deploy ECS - Orgs and Users
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'src/ecs/orgs-and-users/**'
+      - 'src/common/**'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/ecs/orgs-and-users/**'
+      - 'src/common/**'
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: venture-connect-orgs-users
+  ECS_SERVICE: orgs-users-service
+  ECS_CLUSTER: venture-connect-cluster
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Prepare build context
+      run: |
+        # Create a temporary build directory
+        mkdir -p /tmp/ecs-build/src/ecs/orgs-and-users
+        
+        # Copy the ECS service files
+        cp -r src/ecs/orgs-and-users/* /tmp/ecs-build/src/ecs/orgs-and-users/
+        
+        # Copy common modules into the build context as 'vc' package
+        mkdir -p /tmp/ecs-build/src/ecs/orgs-and-users/vc
+        cp -r src/common/models /tmp/ecs-build/src/ecs/orgs-and-users/vc/
+        cp -r src/common/storage /tmp/ecs-build/src/ecs/orgs-and-users/vc/
+        cp -r src/common/dataservices /tmp/ecs-build/src/ecs/orgs-and-users/vc/
+        cp -r src/common/utils /tmp/ecs-build/src/ecs/orgs-and-users/vc/
+        
+        # Create __init__.py for the vc package
+        touch /tmp/ecs-build/src/ecs/orgs-and-users/vc/__init__.py
+        
+        # List the build context for debugging
+        echo "Build context structure:"
+        find /tmp/ecs-build -type f | head -20
+
+    - name: Build Docker image
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+      run: |
+        cd /tmp/ecs-build/src/ecs/orgs-and-users
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+        docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
+
+    - name: Push Docker image
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+      run: |
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+    - name: Deploy to ECS
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        IMAGE_TAG: ${{ github.sha }}
+      run: |
+        # Update ECS service with new image
+        aws ecs update-service \
+          --cluster $ECS_CLUSTER \
+          --service $ECS_SERVICE \
+          --force-new-deployment \
+          --query 'service.serviceName'
+
+    - name: Wait for deployment
+      run: |
+        aws ecs wait services-stable \
+          --cluster $ECS_CLUSTER \
+          --services $ECS_SERVICE 

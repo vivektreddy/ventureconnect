@@ -1,0 +1,127 @@
+name: Generate Docker Image Tags
+description: Generates standardized Docker image tags for Lambda and ECS services
+
+inputs:
+  image_type:
+    description: 'Type of image: common-base, lambda, or ecs'
+    required: true
+  is_dev_account:
+    description: 'Whether deploying to development account (true/false)'
+    required: true
+  branch_safe:
+    description: 'Branch name sanitized for use in tags'
+    required: true
+  image_name:
+    description: 'For lambda: function name (basename of folder). For ecs: tag_prefix. For common-base: leave empty'
+    required: false
+    default: ''
+
+outputs:
+  commit_tag:
+    description: 'Commit-specific immutable tag'
+    value: ${{ steps.generate-tags.outputs.commit_tag }}
+  latest_tag:
+    description: 'Primary latest tag for the environment'
+    value: ${{ steps.generate-tags.outputs.latest_tag }}
+  dev_latest_tag:
+    description: 'Development-specific latest tag (vc-dev-{branch}-latest)'
+    value: ${{ steps.generate-tags.outputs.dev_latest_tag }}
+  env_latest_tag:
+    description: 'Environment-specific latest tag (for ECS)'
+    value: ${{ steps.generate-tags.outputs.env_latest_tag }}
+  common_tag:
+    description: 'Tag to use when pulling common-lambda-base (for Lambda builds)'
+    value: ${{ steps.generate-tags.outputs.common_tag }}
+
+runs:
+  using: composite
+  steps:
+    - name: Generate image tags
+      id: generate-tags
+      shell: bash
+      run: |
+        set -euo pipefail
+        
+        IMAGE_TYPE="${{ inputs.image_type }}"
+        IS_DEV="${{ inputs.is_dev_account }}"
+        BRANCH_SAFE="${{ inputs.branch_safe }}"
+        IMAGE_NAME="${{ inputs.image_name }}"
+        
+        COMMIT_SHA=$(git rev-parse HEAD)
+        
+        # Initialize all outputs
+        COMMIT_TAG=""
+        LATEST_TAG=""
+        DEV_LATEST_TAG=""
+        ENV_LATEST_TAG=""
+        COMMON_TAG=""
+        
+        if [ "$IMAGE_TYPE" = "common-base" ]; then
+          # Common Lambda Base Image Tags
+          COMMIT_TAG="$COMMIT_SHA"
+          
+          if [ "$IS_DEV" = "true" ]; then
+            LATEST_TAG="${BRANCH_SAFE}-latest"
+            DEV_LATEST_TAG="vc-dev-${BRANCH_SAFE}-latest"
+          else
+            LATEST_TAG="latest"
+            DEV_LATEST_TAG=""
+          fi
+          
+        elif [ "$IMAGE_TYPE" = "lambda" ]; then
+          # Lambda Function Image Tags
+          if [ -z "$IMAGE_NAME" ]; then
+            echo "Error: image_name is required for lambda image type" >&2
+            exit 1
+          fi
+          
+          COMMIT_TAG="${IMAGE_NAME}-${COMMIT_SHA}"
+          
+          if [ "$IS_DEV" = "true" ]; then
+            LATEST_TAG="${IMAGE_NAME}-${BRANCH_SAFE}-latest"
+            COMMON_TAG="vc-dev-${BRANCH_SAFE}-latest"
+            DEV_LATEST_TAG="vc-dev-${BRANCH_SAFE}-latest"
+          else
+            LATEST_TAG="latest"
+            COMMON_TAG="latest"
+            DEV_LATEST_TAG=""
+          fi
+          
+        elif [ "$IMAGE_TYPE" = "ecs" ]; then
+          # ECS Service Image Tags
+          if [ -z "$IMAGE_NAME" ]; then
+            IMAGE_NAME="service"
+          fi
+          
+          COMMIT_TAG="${IMAGE_NAME}-${COMMIT_SHA}"
+          
+          if [ "$IS_DEV" = "true" ]; then
+            LATEST_TAG=""
+            ENV_LATEST_TAG="${IMAGE_NAME}-${BRANCH_SAFE}-latest"
+            DEV_LATEST_TAG="vc-dev-${BRANCH_SAFE}-latest"
+          else
+            LATEST_TAG="latest"
+            ENV_LATEST_TAG="${IMAGE_NAME}-staging-latest"
+            DEV_LATEST_TAG=""
+          fi
+          
+        else
+          echo "Error: Invalid image_type '$IMAGE_TYPE'. Must be: common-base, lambda, or ecs" >&2
+          exit 1
+        fi
+        
+        # Set outputs
+        echo "commit_tag=$COMMIT_TAG" >> "$GITHUB_OUTPUT"
+        echo "latest_tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+        echo "dev_latest_tag=$DEV_LATEST_TAG" >> "$GITHUB_OUTPUT"
+        echo "env_latest_tag=$ENV_LATEST_TAG" >> "$GITHUB_OUTPUT"
+        echo "common_tag=$COMMON_TAG" >> "$GITHUB_OUTPUT"
+        
+        # Print summary for debugging
+        echo "Generated tags for $IMAGE_TYPE:"
+        echo "  commit_tag: $COMMIT_TAG"
+        echo "  latest_tag: $LATEST_TAG"
+        echo "  dev_latest_tag: $DEV_LATEST_TAG"
+        echo "  env_latest_tag: $ENV_LATEST_TAG"
+        echo "  common_tag: $COMMON_TAG"
+

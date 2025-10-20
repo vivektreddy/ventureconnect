@@ -1,0 +1,19 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "stmt1741554767874",
+            "Effect": "Allow",
+            "Principal": {
+                "Service": "ses.amazonaws.com"
+            },
+            "Action": "sts:AssumeRole",
+            "Condition": {
+                "StringEquals": {
+                    "AWS:SourceAccount": "888577037764",
+                    "AWS:SourceArn": "arn:aws:ses:us-east-1:888577037764:receipt-rule-set/Receiving-Emails:receipt-rule/Create-Deal-Card"
+                }
+            }
+        }
+    ]
+}

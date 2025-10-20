@@ -1,0 +1,30 @@
+{
+  "test_environment": {
+    "organization": {
+      "id": "01992042-ade5-7edb-96a9-2c12c0e25f00",
+      "name": "Test Organization",
+      "entity_type": "LLC",
+      "local_part": "test-org"
+    },
+    "user": {
+      "id": "0198b1b0-e391-7738-8452-068f1693d4ae",
+      "email": "test@example.com",
+      "username": "testuser",
+      "first_name": "Test",
+      "last_name": "User"
+    },
+    "endpoints": {
+      "deal_flow_stages_create": "http://localhost:9004/2015-03-31/functions/function/invocations",
+      "deal_flow_stages_get": "http://localhost:9006/2015-03-31/functions/function/invocations",
+      "deal_cards_create": "http://localhost:9001/2015-03-31/functions/function/invocations",
+      "deal_cards_get": "http://localhost:9003/2015-03-31/functions/function/invocations",
+      "fieldsets_create": "http://localhost:9010/2015-03-31/functions/function/invocations",
+      "fieldsets_get": "http://localhost:9012/2015-03-31/functions/function/invocations"
+    },
+    "headers": {
+      "Content-Type": "application/json",
+      "x-user-id": "0198b1b0-e391-7738-8452-068f1693d4ae",
+      "x-organization-id": "01992042-ade5-7edb-96a9-2c12c0e25f00"
+    }
+  }
+}
